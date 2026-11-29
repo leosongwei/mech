@@ -22,6 +22,7 @@ public static class Datalink
         }
         world.linked_missiles[Defs.FACTION_RED].Clear();
         world.linked_missiles[Defs.FACTION_BLUE].Clear();
+        prune(world);
 
         int[] ids = Array.Empty<int>();
         float[] points = Array.Empty<float>();
@@ -36,7 +37,7 @@ public static class Datalink
         {
             if (!e.is_alive(observer)) continue;
             int mine = faction[observer];
-            float yaw = e.has(observer, "gaze_yaw") ? e.fv("gaze_yaw")[observer]
+            float yaw = e.has(observer, "gaze") ? e.fv("gaze").get(observer, 0)
                           : e.has(observer, "vehicle") ? e.fv("turret_yaw")[observer]
                                                        : e.fv("sight_yaw")[observer];
             var (eye, _, _) = Weapons.aim_of(world, observer);
@@ -65,7 +66,7 @@ public static class Datalink
         {
             if (!e.is_alive(observer)) continue;
             int mine = faction[observer];
-            float yaw = e.has(observer, "gaze_yaw") ? e.fv("gaze_yaw")[observer]
+            float yaw = e.has(observer, "gaze") ? e.fv("gaze").get(observer, 0)
                           : e.has(observer, "vehicle") ? e.fv("turret_yaw")[observer]
                                                        : e.fv("sight_yaw")[observer];
             var (eye, _, _) = Weapons.aim_of(world, observer);
@@ -120,8 +121,46 @@ public static class Datalink
     private static bool in_cone(float yaw, float dx, float dz) =>
         MathF.Abs(MathUtil.wrap_pi(MathF.Atan2(dz, dx) - yaw)) <= CONE;
 
+    /// <summary>Is this hull in the faction's current picture: a vehicle's own
+    /// observation, or a guided round's sighting of the last few ticks.
+    ///
+    /// The vehicles' half is rebuilt every tick by `run`.  The rounds' half is the
+    /// outbound direction of `report`: a round that holds a hull reports it every tick,
+    /// so while it looks the entry is fresh; the moment it loses the lock the entry ages
+    /// out by itself, because nothing renews it.  One query, two sources of observation,
+    /// and a consumer does not need to know which of them saw it.</summary>
     public static bool known(World world, int faction, int target) =>
-        world.ecs.has(target, "link_seen") && world.ecs.uv("link_seen").get(target, faction) != 0;
+        (world.ecs.has(target, "link_seen")
+         && world.ecs.uv("link_seen").get(target, faction) != 0)
+        || sighted(world, faction, target);
+
+    /// <summary>s a guided round's sighting stays in the picture after the last tick it
+    /// was refreshed on.  `systems` write the report after the AI block has read the
+    /// picture, so the entry is one tick old by the time a crew sees it; two ticks are
+    /// one report plus that lag.</summary>
+    public const float SIGHT_LIFE = 2f / 30f * 2f;
+
+    /// <summary>A guided round is looking at this hull right now.</summary>
+    public static void report(World world, int faction, int target)
+    {
+        if (target < 0) return;
+        world.munition_sight[(faction, target)] = world.time;
+    }
+
+    private static bool sighted(World world, int faction, int target)
+        => world.munition_sight.TryGetValue((faction, target), out float t)
+           && world.time - t <= SIGHT_LIFE;
+
+    /// <summary>Forget the sightings that have aged out.  One pass over the table a
+    /// tick, so it holds the rounds currently looking and nothing else.</summary>
+    private static void prune(World world)
+    {
+        if (world.munition_sight.Count == 0) return;
+        var dead = new List<(int, int)>();
+        foreach (var (key, t) in world.munition_sight)
+            if (world.time - t > SIGHT_LIFE) dead.Add(key);
+        foreach (var key in dead) world.munition_sight.Remove(key);
+    }
 
     public static bool missile_known(World world, int faction, int projectile) =>
         faction >= 0 && faction < world.linked_missiles.Length

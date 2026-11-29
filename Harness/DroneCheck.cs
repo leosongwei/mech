@@ -186,7 +186,7 @@ public static class DroneCheck
         var p = new Vec3(hx, gx + Defs.DRONE_AGL, hz);
         int target = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, hx + 500f, hz,
                                       crew: false);
-        var deck = Seeker.roof(world, target);
+        var deck = Head.deck(world, target);
         int round = world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                       new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life,
                                       target, mem: deck, memVel: Vec3.zero,
@@ -231,7 +231,7 @@ public static class DroneCheck
         const float CROSS = 27.8f;
         int tid = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, hx + 1200f,
                                    hz - 800f, crew: false);
-        var deck = Seeker.roof(world, tid);
+        var deck = Head.deck(world, tid);
         int round = world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                       new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life, tid,
                                       mem: deck, memVel: Vec3.zero,
@@ -304,7 +304,7 @@ public static class DroneCheck
                     // harness wrote, so its `vel` - and therefore the `tgt_vel` the
                     // seeker reads - is the real thing, not a teleport
                     e.fv("vel_cmd").set3(tid, 0f, 0f, v);
-                    var deck = Seeker.roof(world, tid);
+                    var deck = Head.deck(world, tid);
                     int round = world.spawn_round(-1, Defs.FACTION_RED, WID,
                                                   Defs.PROJ_DRONE, p,
                                                   new Vec3(Defs.DRONE_CRUISE, 0f, 0f),
@@ -420,7 +420,7 @@ public static class DroneCheck
             int tid = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, hx + 900f, hz,
                                        crew: false);
             e.fv("vel_cmd").set3(tid, 0f, 0f, 27.8f);
-            var deck = Seeker.roof(world, tid);
+            var deck = Head.deck(world, tid);
             int round = world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                           new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life,
                                           tid, mem: deck, memVel: new Vec3(0f, 0f, 27.8f),
@@ -518,7 +518,7 @@ public static class DroneCheck
                 int tid = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE,
                                            hx + 1400f, hz + k * 80f, crew: false);
                 e.fv("vel_cmd").set3(tid, -v, 0f, 0f);
-                var deck = Seeker.roof(world, tid);
+                var deck = Head.deck(world, tid);
                 int round = world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                               new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life,
                                               tid, mem: deck, memVel: new Vec3(-v, 0f, 0f),
@@ -582,7 +582,7 @@ public static class DroneCheck
             int round = world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                           new Vec3(dir.x * 20f, dir.y * 20f, dir.z * 20f),
                                           WD.life, tid,
-                                          mem: locked ? Seeker.roof(world, tid) : null,
+                                          mem: locked ? Head.deck(world, tid) : null,
                                           memVel: Vec3.zero,
                                           orbit: new Vec3(hx + reach, 0f, hz));
             var byT = new List<string>();
@@ -855,7 +855,7 @@ public static class DroneCheck
             int tid = world.ecs.iv("target")[round];
             if (tid < 0) continue;
             var (p, _) = _state(world.ecs, round);
-            return (MathUtil.dist(p, Seeker.roof(world, tid)), (t + 1) * DT);
+            return (MathUtil.dist(p, Head.deck(world, tid)), (t + 1) * DT);
         }
         return (0f, -1f);
     }

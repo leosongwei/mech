@@ -181,15 +181,30 @@ public static class Components
         ecs.register("ai_tacc", Kind.F, 6, 0.0);
 
         // ---- what a crew is looking at -----------------------------------
+        // ---- the sight head ----------------------------------------------
         // Two lines, not one: the gun is laid by the fire control (`sight_yaw`,
         // `turret_yaw`, `yaw` - `Systems/AI/Support/Engage.cs`), while the aperture
-        // that *finds* things is its own head on its own axis (`Systems/AI/Watch.cs`).
+        // that *finds* things is its own head on its own axis (`Systems/Sight/`).
         // The split is what lets a machine sweep its sight around a lane at 150 deg/s
         // without dragging the hull or the turret with it, and it is why a searching
         // crew holds its gun still.  A pilot has none of this: his eyes are his mouse.
-        ecs.register("gaze_yaw", Kind.F);                // where the aperture points now
-        ecs.register("gaze_cmd", Kind.F);                // ...and where it was told to
-        ecs.register("ai_gaze", Kind.U8);                // Systems/AI/Support/Tags.cs::AiGaze
+        //
+        // A head is the same component set on a machine's roof and in a guided
+        // round's nose (`Components.OPTIC_COMPS`): where the window is, which way it
+        // points, which way it wants to, how fast it may turn, and what it can make
+        // out through it.  Direction is one `F2` per pointing - yaw and pitch are
+        // two coordinates of one aim, so they are written together and a reader never
+        // sees half a turn.
+        ecs.register("gaze", Kind.F, 2, 0.0);            // [yaw, pitch] where it points
+        ecs.register("gaze_cmd", Kind.F, 2, 0.0);        // ...and where it was told to
+        ecs.register("gaze_eye", Kind.F, 3, 0.0);        // the optical window, in the world
+        ecs.register("gaze_rate", Kind.F, 2, 0.0);       // rad/s per axis, fixed at birth
+        ecs.register("gaze_fov", Kind.F);                // rad, half angle of the view cone
+        ecs.register("gaze_reach", Kind.F);              // m, farthest it picks a hull out at
+        ecs.register("gaze_resolve", Kind.F);            // view fraction a hull must fill, 0 = unused
+        ecs.register("gaze_state", Kind.U8);             // Systems/Sight/Tags.cs::GazeState
+        // a guided round's own answer: this tick it has a stare point to fly at
+        ecs.register("stare_ok", Kind.U8);
         // The alarm wheels (`Systems/AI/Support/Wheel.cs`): one number pair per
         // 20-degree slot.  `eye` is the sweep's own freshness and every crew owns it;
         // the three tables that record what is *worth* looking at are instruments on a
@@ -398,8 +413,17 @@ public static class Components
     /// target he sees is the one the wire drew him, and his eyes are his mouse.</summary>
     public static readonly string[] CREW_FCS_COMPS =
     {
-        "aim_elev", "ai_tacc", "ai_tgt", "ai_src",
-        "gaze_yaw", "gaze_cmd", "ai_gaze", "eye",
+        "aim_elev", "ai_tacc", "ai_tgt", "ai_src", "eye",
+    };
+
+    /// <summary>What any entity that can *look* owns: the sight head
+    /// (`Systems/Sight/`).  A machine crew and a guided round carry the same set, so
+    /// one set of systems answers "what is in this aperture" for both; what they look
+    /// for and what they do about it is the platform's business.</summary>
+    public static readonly string[] OPTIC_COMPS =
+    {
+        "gaze", "gaze_cmd", "gaze_eye", "gaze_rate", "gaze_fov", "gaze_reach",
+        "gaze_resolve", "gaze_state",
     };
 
     /// <summary>The wheels a machine's crew has and a man does not: a near miss, a
@@ -443,7 +467,8 @@ public static class Components
     /// `tgt_mem` is the point it stares at and `tgt_vel` the velocity that hull
     /// had when it was last seen (`Core/Seeker.cs`).  A rocket and a beam rider
     /// carry no such state.</summary>
-    public static readonly string[] SEEKER_COMPS = Cat(PROJ_COMPS, "tgt_mem", "tgt_vel");
+    public static readonly string[] SEEKER_COMPS =
+        Cat(PROJ_COMPS, "tgt_mem", "tgt_vel", "stare_ok");
 
     /// <summary>The state a winged round's flight is made of, added by the factory
     /// when the weapon's kind is one of `Defs.AIRFRAME_KINDS`: an acceleration

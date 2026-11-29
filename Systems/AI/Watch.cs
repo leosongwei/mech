@@ -1,31 +1,32 @@
-// The aperture: where a crew is looking, which is not where its gun is laid.
+// The aperture: where a crew looks when it has no target, which is not where its gun
+// is laid.
 //
-// Two systems and one axis.  `run` is the only writer of the *intent* (`gaze_cmd`)
-// and of the word that says why (`ai_gaze`); `turn` is the only writer of the
-// *bearing itself* (`gaze_yaw`) and has one law: 150 deg/s, no platform branches.  A
-// gun is a turret on a hull and a hull is a driver's problem - the sight head is
+// One axis and one question.  `run` is the only writer of the crew's *intent*
+// (`gaze_cmd`) and of the word that says why (`gaze_state`); `Sight.Slew` is the only
+// writer of the bearing itself, and its one law is `gaze_rate`, no platform branches.
+// A gun is a turret on a hull and a hull is a driver's problem - the sight head is
 // neither, which is why it can sweep a lane while the machine walks straight and its
 // turret keeps pointing at the last thing it was shooting.
 //
-// What the aperture is *for* is `Systems/AI/Sense.cs`: a candidate has to sit within
-// `CONE` of `gaze_yaw` to be found at all.  Tracking is not gated - a hull the crew
-// has once seen is carried by the belief for `Crew.MEMORY` seconds the way a missile
-// carries its last lock - so nothing about the stop-and-shoot behaviour the lane
-// crews already have changes (`Systems/AI/Strategies/Front.cs`).
+// What the aperture is *for* is `Systems/Sight/Scan.cs`: a candidate has to sit within
+// `gaze_fov` of where the head points to be found at all.  Tracking is not gated - a
+// hull the crew has once seen is carried by the belief for `Crew.MEMORY` seconds the
+// way a missile carries its last lock - so nothing about the stop-and-shoot behaviour
+// the lane crews already have changes (`Systems/AI/Strategies/Front.cs`).
 //
 // Where it looks is decided from the alarm wheel (`Systems/AI/Support/Wheel.cs`):
 // eighteen 20-degree slots per crew, each carrying how much life is left of a report
 // that came from that direction.  `run` ages the wheel once, scores it, and then has
-// exactly five things it can say (one `AiGaze` word each, and the word is the
+// exactly five things it can say (one `GazeState` word each, and the word is the
 // diagnostic read-out of the branch that fired):
 //
-//   1. TARGET       a belief: the head goes on the hull it is fighting, every tick
-//   2. ALARM        the wheel's best slot out-scored the current one and the head is
-//                   free: turn to it
-//   3. ALARM_TURN   ...it out-scored it, but the head is still on its way somewhere
-//   4. ALARM_STAY   the best slot is the one the head wants already, or it is not
-//                   worth the hysteresis
-//   5. SWEEP        nothing on the wheel: the stalest slot of the front half
+//   1. crew_target      a belief: the head goes on the hull it is fighting, every tick
+//   2. crew_alarm       the wheel's best slot out-scored the current one and the head
+//                       is free: turn to it
+//   3. crew_alarm_turn  ...it out-scored it, but the head is still on its way somewhere
+//   4. crew_alarm_stay  the best slot is the one the head wants already, or it is not
+//                       worth the hysteresis
+//   5. crew_sweep       nothing on the wheel: the stalest slot of the front half
 //
 // Two properties come out of this and are worth saying out loud, because 1.42.0 got
 // both wrong by holding one bearing and one clock:
@@ -40,6 +41,11 @@
 //
 // The one thing the wheel does not decide is *what* to shoot: that stays `ai_tgt`,
 // written by `Sense`, and a sighting only leaves a bearing behind (`Wheel.tgt`).
+//
+// Only the bearing is swept.  A crew's head can elevate - the pair is
+// `[yaw, pitch]` (`Systems/Sight/Columns.cs`) - and the one branch that uses it is
+// `crew_target`, which puts the axis on the deck of the hull it is fighting; the four
+// search branches write a level axis.
 
 namespace Mech.Server.Systems.AI;
 
@@ -81,15 +87,6 @@ public sealed class WatchColumns : CrewColumns
 
 public static class Watch
 {
-    /// <summary>rad/s the sight head turns: 150 deg/s.  One law for every platform -
-    /// a mech's roof sight, a carrier's sensor and a man's eye all turn at this, and
-    /// none of them is the turret.</summary>
-    public const float RATE = 150f * MathF.PI / 180f;
-
-    /// <summary>rad; the half angle of the window, 40 deg.  The same figure the
-    /// laser designator can hold a line in (`Defs.BEAM_CONE`): a crew can see
-    /// anywhere it could steer a beam, and nowhere else.</summary>
-    public const float CONE = Defs.BEAM_CONE;
 
     /// <summary>How many slots either side of the one the head points at the window
     /// covers, and therefore how many the sweep counts as just looked at: +-40 deg
@@ -153,21 +150,21 @@ public static class Watch
                 {
                     // 1. A target in hand owns the aperture.  Written every tick: the
                     // hull it is fighting is moving, so a held bearing would be lag.
-                    var p = r.belief_pos;
-                    r.gaze_cmd = MathF.Atan2(p.z - r.eye.z, p.x - r.eye.x);
-                    r.gaze_state = AiGaze.TARGET;
+                    // Both lanes: the deck is where the guns go, and a hull on a hill
+                    // is not where a level axis looks.
+                    var deck = Head.deck(r.belief_pos, Head.height_of(r.belief_type));
+                    r.aim_at(deck, GazeState.crew_target);
                 }
                 else if (best > 0f && best_slot >= 0)
                 {
                     // 2 / 3 / 4
                     bool other = best_slot != cur;
                     bool worth = best > cur_score * Wheel.SWITCH;
-                    if (!other || !worth) r.gaze_state = AiGaze.ALARM_STAY;
-                    else if (!arrived) r.gaze_state = AiGaze.ALARM_TURN;
+                    if (!other || !worth) r.gaze_state = GazeState.crew_alarm_stay;
+                    else if (!arrived) r.gaze_state = GazeState.crew_alarm_turn;
                     else
                     {
-                        r.gaze_cmd = Wheel.centre(best_slot);
-                        r.gaze_state = AiGaze.ALARM;
+                        r.aim(Wheel.centre(best_slot), GazeState.crew_alarm);
                     }
                 }
                 else
@@ -176,23 +173,11 @@ public static class Watch
                     // already in flight is finished before the next slot is chosen,
                     // which is what stops a firing from both sides dragging the head
                     // to a bearing between them.
-                    if (lru >= 0 && lru != cur && arrived) r.gaze_cmd = Wheel.centre(lru);
-                    r.gaze_state = AiGaze.SWEEP;
+                    if (lru >= 0 && lru != cur && arrived)
+                        r.aim(Wheel.centre(lru), GazeState.crew_sweep);
+                    else r.gaze_state = GazeState.crew_sweep;
                 }
             }
-        }
-    }
-
-    /// <summary>Turn the head onto the intent: the whole of "how fast".  No platform
-    /// has anything to say about it (see the file header).</summary>
-    public static void turn(World world, float dt)
-    {
-        float step = RATE * dt;
-        foreach (var g in world.ecs.groups(WatchColumns.OnWatch))
-        {
-            var c = new WatchColumns(g);
-            foreach (var r in c)
-                r.gaze = MathUtil.turn_toward(r.gaze, r.gaze_cmd, step);
         }
     }
 }

@@ -155,15 +155,16 @@ dev.sh  dotnet.sh  run_tests.sh  MechServer.csproj（<Version>）  Program.cs（
 Ecs/        Ecs.cs（原型存储）      Components.cs（全部组件）
 Core/       Defs.cs（类型、武器、常量）   World.cs（玩家、tick、生成）
             Terrain.cs（高度场、道路、墙体、城镇）   Nav.cs  Grid.cs  Rng.cs
-            FireControl.cs  Flight.cs  Seeker.cs  Ballistics.cs   Combat.cs  Shop.cs
+            FireControl.cs  Flight.cs  Ballistics.cs   Combat.cs  Shop.cs
             SphereTable.cs  Profiler.cs  MathUtil.cs
 Net/        Netcode.cs（帧、快照、meta）   Server.cs（websocket + 主循环）
             KillStream.cs（独立线路上的击杀播报）
 Systems/    每系统一个文件，`run(world, dt)`
   Rearm PlayerInput Munitions Gunnery Locking Smoke Weapons Unstick
   Movement/{Foot,Vehicle,Mech/{Steer,Thrust,Slope,Drag,Ground},Support/{Drive,Integrate}}
-  Sweep Beams FirstHit Impact Blasts Mortality Economy Debris Sight Smoke
-  Flights/{Flights,Columns,Expire,Airframe,Saclos,Top,Drone,Ballistic}  # 一条飞行链的十二个 pass
+  Sweep Beams FirstHit Impact Blasts Mortality Economy Debris Sight Smoke Seeker
+  Sight/{Columns,Head,Scan,Slew,Link,Tags}   # 观瞄头：机组与制导弹药共用
+  Flights/{Flights,Columns,Expire,Airframe,Look,Saclos,Top,Drone,Ballistic}
   AI/{Sense,Threats,Intercept,Engage*,Wander}  AI/Strategies/{Front,Raid}
   AI/Support/{Tags,Crew,Policy,Engage,ThreatTable,Pipeline}  AI/Nav/{NavMesh,NavWalk,NavRegion,NavQuery,Paths}
   Support/KillFeed.cs          # 玩家读到的一行——谁以何种武器从多远击杀了谁
@@ -181,9 +182,11 @@ tools/      gun_report.py  saclos_motor.py  smoke_lock_test.js
 ```
 rearm, player_input,            # 购买的作业倒计时；输入转化为意图
 mode pre-systems                # battle：AI 乘员、游荡弹药的发射
+                                # 机组的观瞄链：link, watch, slew.hull, sense
 gunnery, locking, smoke, weapons,   # 机器随意图转动，随后开火
 unstick, movement,                  # 受困机体先被移离，随后各驾驶员驱动
 sweep.spheres, beams, expire,       # 本 tick 的命中球、激光、电池到期
+rounds' sight,                      # 弹的观瞄链：look(stare/search), slew.round, scan, seeker
 flight_ballistic/rocket/saclos/top, # 每种弹体一个飞行系统
 first_hit_ground/structures/units/fuse,   # 各弹道段遇到的对象（仅记录）
 impact,                             # 该记录的唯一读者；在此终结弹体
@@ -204,6 +207,7 @@ mode post-systems               # battle：波次
 | `vel_cmd` | `player_input`（玩家的操纵杆）或驾驶员的 `nav_* -> vel_cmd` 步骤 | 机器的意图；它与 `vel` 的差值*即*机器本身的响应 |
 | `nav_*` | AI 乘员（路线、路点、速度） | 驾驶员的输入；乘员对运动唯一可写的东西 |
 | `sight_yaw`/`sight_pitch` | `player_input`、乘员的 `Engage`、模式 | 眼睛看向何处；即时响应 |
+| `gaze`、`gaze_cmd` | `Sight.Slew` 写前者，意图系统（`AI/Watch`、`Flights/Look`）写后者 | 观瞄头指向哪里、被要求指向哪里；两格成对写入，读者永不见到半次转向 |
 | `yaw`、`pitch` | `Gunnery` | 已瞄准的火炮；车体与炮臂随视线转动 |
 | `hp` | `Combat.apply`（及 `Shop` 的维修） | 任何系统均可读，但以其所在 tick 阶段为准 |
 | `first_hit_record` | 各飞行系统（重新置位）与各碰撞系统（`if t < first_hit_t`） | 仅 `Impact` 读取 |

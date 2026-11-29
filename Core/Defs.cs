@@ -1569,6 +1569,10 @@ public static partial class Defs
     // can see inside this cone around that stare line (`Seeker.cs`).  3 deg is about the
     // angular width of the round's own dispersion.
     public const float SEEKER_CONE = 3.0f * MathF.PI / 180.0f;
+    /// <summary>rad/s a guided round's seeker head turns.  A top attack follows its
+    /// stare point and nothing else, so the rate only decides how fast the cone's
+    /// centre catches up with a walked memory.</summary>
+    public const float SEEKER_GAZE_RATE = 90.0f * MathF.PI / 180.0f;
 
     // ------------------------------------------------------------ loitering round
     // The munition that searches for its own target: the geometry is one page
@@ -1597,6 +1601,11 @@ public static partial class Defs
     // this rate (`docs/plans/drone.md` §3.3): at 41.7 m/s a pass covers 42 m of
     // ground, well inside the ring's 114 m depth.
     public const float DRONE_SCAN_RATE = 60.0f * MathF.PI / 180.0f;
+    // rad/s the seeker head may turn: 1.5x the scan law's own slope, so the axis
+    // follows the triangle wave instead of lagging it, and the orbit's 9.6 + 60 deg/s
+    // on top of it still fits.  A head slower than its own intent compresses the
+    // span it covers - a property, not a fault (`Systems/Sight/Slew.cs`).
+    public const float DRONE_GAZE_RATE = 90.0f * MathF.PI / 180.0f;
     public const float DRONE_ORBIT_R = 250.0f;  // m, the circle it searches from
     // m: an unlocked shot circles the ground the pilot's cross is on, at most this
     // far out, and this far along the bearing when the cross is in the sky.  The
@@ -1614,34 +1623,38 @@ public static partial class Defs
     // edge of its reach arrives with the battery half spent, and the rack only holds
     // sixteen of them.
     public const float LOITER_TOWN_REACH = 3000.0f;
-    /// <summary>m: the distance at which a hull of this type fills
-    /// `DRONE_SIGHT_AREA` of the seeker's field of view, so the first one that does is
-    /// a target.  Computed once, from `UNIT_DEFS`' `radius` and `height`: the
-    /// munition looks down `DRONE_LOOK_DOWN` at a box `2r` wide and `h` tall.</summary>
-    public static readonly Dictionary<int, float> DRONE_RCG = _drone_rcg();
-
-    private static Dictionary<int, float> _drone_rcg()
+    /// <summary>m: the distance at which a hull of this type fills `area_frac` of an
+    /// aperture `half_fov` wide, so the first one that does is a target.  The hull's
+    /// apparent area is a box `2r` wide and `h` tall seen at the optical axis'
+    /// depression - the deck plus the visible flank - and the recognition scale is
+    /// its solid angle against the cone's.
+    ///
+    /// One law for every head that resolves by apparent size: a machine's crew passes
+    /// `area_frac = 0` and is bounded by its own `sight` instead, and a round passes
+    /// the fraction its optics can resolve (`DRONE_SIGHT_AREA` for the loitering
+    /// munition).  Memoised, because the answer depends on three numbers that never
+    /// change and is asked per candidate per tick.</summary>
+    public static float resolve_range(int etype, float half_fov, float area_frac)
     {
-        // solid angle of the cone, and the hull's apparent area seen from above at
-        // the optical axis' depression: the deck plus the visible flank
-        float cos_half = MathF.Cos(DRONE_HALF_FOV);
-        float omega = 2.0f * MathF.PI * (1.0f - cos_half);
-        float tilt = MathF.Cos(DRONE_LOOK_DOWN), side = MathF.Sin(DRONE_LOOK_DOWN);
-        var rcg = new Dictionary<int, float>();
-        foreach (var (etype, u) in UNIT_DEFS)
+        int kf = (int)MathF.Round(half_fov * 10000f);
+        int ka = (int)MathF.Round(area_frac * 100000f);
+        var key = (etype, kf, ka);
+        if (_resolve.TryGetValue(key, out float hit)) return hit;
+        float r = 0f;
+        if (UNIT_DEFS.TryGetValue(etype, out var u) && u.radius > 0f && u.height > 0f
+            && area_frac > 0f)
         {
-            if (u.radius <= 0f || u.height <= 0f) continue;
+            float omega = 2.0f * MathF.PI * (1.0f - MathF.Cos(half_fov));
+            float tilt = MathF.Cos(DRONE_LOOK_DOWN), side = MathF.Sin(DRONE_LOOK_DOWN);
             float w = 2.0f * u.radius;
             float area = w * u.height * tilt + w * w * side;
-            rcg[etype] = MathF.Sqrt(area / (DRONE_SIGHT_AREA * omega));
+            r = MathF.Sqrt(area / (area_frac * omega));
         }
-        return rcg;
+        _resolve[key] = r;
+        return r;
     }
 
-    /// <summary>m: how far away this hull type is recognised, or 0 for a type that is
-    /// never one (a man, a wreck, a building).</summary>
-    public static float drone_rcg(int etype) =>
-        DRONE_RCG.TryGetValue(etype, out float r) ? r : 0f;
+    private static readonly Dictionary<(int, int, int), float> _resolve = new();
 
     // ---------------------------------------------------------------- acoustics
     // Whether a bang is worth putting on the wire is decided here, not by the client:

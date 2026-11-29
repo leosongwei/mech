@@ -54,10 +54,13 @@ public static partial class Flights
     {
         public float[] orbit = null!;
         public int[] tgt = null!;
+        public float[] mem = null!;
+        public byte[] stare = null!;
         public float[] adir = null!, awant = null!, tvel = null!;
 
         private static readonly string[] drone_names =
-            Components.Cat(names, "orbit", "target", "tgt_vel", "a_dir", "a_want");
+            Components.Cat(names, "orbit", "target", "tgt_mem", "tgt_vel", "stare_ok",
+                           "a_dir", "a_want");
         public static readonly string[] OnDrone = Components.Cat(drone_names, "drone");
 
         public DroneColumns(Group g) : base(g) { }
@@ -69,6 +72,7 @@ public static partial class Flights
             base.bind(g);
             orbit = g.f("orbit");
             tgt = g.i("target"); tvel = g.f("tgt_vel");
+            mem = g.f("tgt_mem"); stare = g.u8("stare_ok");
             adir = g.f("a_dir"); awant = g.f("a_want");
         }
 
@@ -76,6 +80,10 @@ public static partial class Flights
 
         /// <summary>The velocity the stare point walks at, row `i`.</summary>
         public Vec3 tvel_at(int i) => new(tvel[i * 3], tvel[i * 3 + 1], tvel[i * 3 + 2]);
+
+        /// <summary>The point it stares at, or null for a round that has none.</summary>
+        public Vec3? stare_at(int i) => stare[i] != 0
+            ? new Vec3(mem[i * 3], mem[i * 3 + 1], mem[i * 3 + 2]) : null;
     }
 
     public static partial class Guidance
@@ -100,17 +108,12 @@ public static partial class Flights
                         float age = r.age - dt;
 
                         // ---- what it is looking at, and for --------------------
-                        Vec3? spot = null;
-                        if (c.tgt[r.index] >= 0)
-                        {
-                            spot = Seeker.track(world, r.eid, p0, dt);
-                        }
-                        else
-                        {
-                            var look = MathUtil.dir_from(_heading(vhat) + _swing(age),
-                                                         -Defs.DRONE_LOOK_DOWN);
-                            spot = Seeker.scan(world, r.eid, p0, look, Defs.DRONE_HALF_FOV);
-                        }
+                        // settled a stage earlier (`Systems/Seeker.cs`).  A round with
+                        // a lock dives on what the seeker stares at; a round without one
+                        // has nothing to dive on and searches - the memory it may still
+                        // be walking is not flown, because searching is what this kind
+                        // does when it has lost its hull (`docs/plans/drone.md` §4.7)
+                        Vec3? spot = c.tgt[r.index] >= 0 ? c.stare_at(r.index) : null;
 
                         // ---- what it wants ------------------------------------
                         var want = Vec3.zero;
@@ -173,21 +176,6 @@ public static partial class Flights
                                                                       : "cruise", age);
                     }
                 }
-            }
-
-            /// <summary>The search: the axis swings `DRONE_SCAN` either side of the
-            /// heading at `DRONE_SCAN_RATE` - one pass across the whole span in a
-            /// second, one out-and-back in two.  `_tri`'s period is one argument, so
-            /// the cycle in seconds is what is divided out.</summary>
-            private static float _swing(float age)
-                => Defs.DRONE_SCAN * _tri(age / (4f * Defs.DRONE_SCAN / Defs.DRONE_SCAN_RATE));
-
-            /// <summary>Triangle wave in [-1, 1] of period one: one pass from one side
-            /// to the other takes half of it.</summary>
-            private static float _tri(float t)
-            {
-                float u = t - MathF.Floor(t);
-                return u < 0.5f ? 4f * u - 1f : 3f - 4f * u;
             }
 
             /// <summary>The plan-view heading this round is flying at.</summary>

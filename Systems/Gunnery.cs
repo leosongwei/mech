@@ -40,13 +40,18 @@ public static class Gunnery
     {
         // bound by `bind`, which the constructor calls: hence the `null!`
         public float[] yaw = null!, pitch = null!;
+        public float[] _pos = null!;
         public float[] sight_yaw = null!, sight_pitch = null!;
         public float[] turret_yaw = null!;
         public byte[] etype = null!;
         public bool has_vehicle;
+        /// <summary>The optical window of the sight head, where the hull owns one: a
+        /// board's sight head is the only thing that owns a head, a panel or a mode's
+        /// fixture is out of it.</summary>
+        public float[]? gaze_eye;
 
         internal static readonly string[] names =
-            { "sight_yaw", "sight_pitch", "yaw", "pitch", "turret_yaw", "etype" };
+            { "sight_yaw", "sight_pitch", "yaw", "pitch", "turret_yaw", "etype", "pos" };
 
         public SightColumns(Group g) : base(g) { bind(g); }
 
@@ -55,10 +60,12 @@ public static class Gunnery
         protected override void bind(Group g)
         {
             yaw = g.f("yaw"); pitch = g.f("pitch");
+            _pos = g.f("pos");
             sight_yaw = g.f("sight_yaw"); sight_pitch = g.f("sight_pitch");
             turret_yaw = g.f("turret_yaw");
             etype = g.u8("etype");
             has_vehicle = g.has("vehicle");
+            gaze_eye = g.has("gaze_eye") ? g.f("gaze_eye") : null;
         }
 
         public override SightRow row(int i) => new SightRow(this, i);
@@ -102,6 +109,7 @@ public static class Gunnery
                 {
                     r.sight_yaw = r.turret_yaw;
                     r.sight_pitch = r.pitch;
+                    _place_eye(c, r);
                 }
                 continue;
             }
@@ -112,6 +120,7 @@ public static class Gunnery
                 {
                     r.sight_yaw = r.yaw;
                     r.sight_pitch = r.pitch;
+                    _place_eye(c, r);
                     continue;
                 }
                 r.yaw = MathUtil.turn_toward(r.yaw, r.sight_yaw, hull_step);
@@ -122,7 +131,23 @@ public static class Gunnery
                 r.pitch = Math.Clamp(
                     MathUtil.turn_toward(r.pitch, want, arm_step),
                     Defs.MECH_PITCH_MIN, Defs.MECH_PITCH_MAX);
+                _place_eye(c, r);
             }
         }
+    }
+
+    /// <summary>Where this mount's optical window ends up this tick: the hull's own
+    /// turn carries it, so it is written where the mount is settled
+    /// (`Head.eye_of` is the one definition of the height).</summary>
+    private static void _place_eye(SightColumns c, SightRow r)
+    {
+        if (c.gaze_eye is null) return;
+        var pos = new Vec3(c._pos[r.index * 3], c._pos[r.index * 3 + 1],
+                           c._pos[r.index * 3 + 2]);
+        float h = Head.height_of(r.etype);
+        var eye = Head.eye_of(pos, r.etype, r.yaw, h);
+        c.gaze_eye[r.index * 3] = eye.x;
+        c.gaze_eye[r.index * 3 + 1] = eye.y;
+        c.gaze_eye[r.index * 3 + 2] = eye.z;
     }
 }

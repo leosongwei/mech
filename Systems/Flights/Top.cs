@@ -1,11 +1,11 @@
 // The infrared round: the seeker owns the lock and hands back the point to dive on,
 // and the arc law turns it into a demand the wing answers.
 //
-// `Seeker.track` refreshes the stare point off the live hull while it can see it,
+// `Systems/Seeker.cs` refreshes the stare point off the live hull while it can see it,
 // keeps the memory walking at the hull's last velocity when it cannot, and takes any
-// enemy hull it finds inside its cone.  What comes back is a *point*, so the law below
-// cannot tell a live hull from a memory and does not need to; a round that never had a
-// lock gets nothing and is a rock.
+// enemy hull it finds inside its aperture.  What the law below reads is a *point*, so it
+// cannot tell a live hull from a memory and does not need to; a round with no stare
+// point gets nothing and is a rock.
 //
 // The law is three phases and one aim:
 //
@@ -50,7 +50,8 @@ public static partial class Flights
                         if (!flying(r.hit_t)) continue;
                         var wd = Defs.WEAPONS[r.wid];
                         var p0 = r.pos;
-                        var spot = Seeker.track(world, r.eid, p0, dt);
+                        // the lock is settled a stage earlier (`Systems/Seeker.cs`)
+                        var spot = c.stare_at(r.index);
                         Vec3? tvel = null;
                         if (spot is not null) tvel = c.tvel_at(r.index);
                         // the age is the one the last step produced, since `Expire`

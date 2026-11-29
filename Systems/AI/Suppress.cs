@@ -133,7 +133,7 @@ public static class Suppress
 
     /// <summary>s of continuous coverage before a laser is read as intent rather than
     /// as a sight sweeping past.  The debounce is the geometry: a head turning at
-    /// `Watch.RATE` covers 7.8 km/s of ground at 3 km, so a 10 m body
+    /// `Slew.RATE` covers 7.8 km/s of ground at 3 km, so a 10 m body
     /// (`Defs.LASER_SPHERE`) is under a moving beam for 2.5 ms.  A line still on the
     /// hull half a second later was put there and kept there.</summary>
     public const float PAINT_ARM = 0.5f;

@@ -1,0 +1,147 @@
+// What is in an aperture: one geometry, four questions per candidate, answered the
+// same way for a machine's crew and for a guided round.
+//
+// A head that wants to find something hands its eye, its axis, its cone and its
+// recognition range (`Systems/Sight/Columns.cs`) and gets back the hulls that pass:
+//
+//   * **hostile** - the candidate fights for somebody else (`combat` by faction);
+//   * **in the cone** - the angle from the axis is inside `gaze_fov`.  A machine's
+//     window is 40 deg either side, a loitering round's 4, the top attack's 3: one
+//     law, three numbers, and the difference between "sweeping a lane" and "staring
+//     down a nose" is the aperture and nothing else;
+//   * **recognisable** - inside `min(gaze_reach, resolve(etype))`: a crew picks a hull
+//     out at its type's `sight`, a round only when the hull fills `gaze_resolve` of
+//     its own view (`Defs.resolve_range`);
+//   * **allowed** - a hull may carry a whitelist of types it will fight at all
+//     (`UnitDef.targets`), and a seeker will only ever take something `lockable`.
+//
+// The line of sight is *not* asked here.  A cast is the expensive half, and which
+// candidates deserve one is the ranking's business: a crew casts at the six most
+// threatening (`AI.Sense`), a round at the first one nearest its stare point and
+// stops (`Systems/Seeker.cs`).
+//
+// The candidate tables (`fac` / `etype` / `lockable`, by entity id) are rebuilt once
+// per tick and shared, so the crew and the round in the same tick answer "who is out
+// there" off the same picture.
+
+namespace Mech.Server.Systems;
+
+/// <summary>A hull in an aperture, as the grid handed it over: its id, its base
+/// point, and how far its centre is from the eye.  Height travels with it so a
+/// consumer can derive the deck it would dive on (`Head.deck`).</summary>
+public readonly struct Cand
+{
+    public readonly int id;
+    public readonly Vec3 pos;
+    public readonly float height;
+    public readonly float dist;
+    public readonly byte etype;
+
+    public Cand(int id, Vec3 pos, float height, float dist, byte etype)
+    {
+        this.id = id; this.pos = pos; this.height = height; this.dist = dist;
+        this.etype = etype;
+    }
+
+    /// <summary>The point the range and the cone were measured against: the hull's
+    /// deck.</summary>
+    public Vec3 deck => Head.deck(pos, height);
+
+    /// <summary>...and the geometric centre, which is what a crew's threat ranking and
+    /// its casts are aimed at.</summary>
+    public Vec3 centre => new(pos.x, pos.y + height * Head.CENTRE_FRAC, pos.z);
+}
+
+public static class Scan
+{
+    // reused grid buffers: one head's box at a time, no allocation after they grow
+    private static int[] _ids = Array.Empty<int>();
+    private static float[] _pts = Array.Empty<float>();
+
+    /// <summary>The hostile hulls this aperture can make out, written into `into`, and
+    /// how many there are.  The five numbers are the head's own (`gaze_eye`, `gaze`,
+    /// `gaze_fov`, `gaze_reach`, `gaze_resolve` and its faction); `want` is the type
+    /// whitelist a ground-fighting crew carries (null = anything) and `lockable` is the
+    /// one an IR seeker can lock at all.</summary>
+    public static int candidates(World world, Vec3 eye, Vec3 axis, float fov, float reach,
+                                 float resolve, int mine, int[]? want, bool lockable,
+                                 Cand[] into)
+    {
+        read_tables(world);
+        var grid = world.grid;
+        float cos_fov = MathF.Cos(fov);
+        var (ci, cj) = grid.cell_of(eye.x, eye.z);
+        int n = grid.box_into(ci, cj, (int)(reach * grid.inv) + 1, ref _ids, ref _pts);
+        int found = 0;
+        for (int k = 0; k < n && found < into.Length; k++)
+        {
+            int id = _ids[k];
+            sbyte fac = world.scan_fac[id];
+            if (fac < 0 || fac == mine) continue;
+            if (lockable && world.scan_lock[id] == 0) continue;
+            int type = world.scan_etype[id];
+            if (want != null && Array.IndexOf(want, type) < 0) continue;
+            float height = Defs.UNIT_DEFS.TryGetValue(type, out var d) ? d.height : 6f;
+            var base_pos = new Vec3(_pts[k * 3], _pts[k * 3 + 1], _pts[k * 3 + 2]);
+            // the point an eye is aimed at is the deck, for every eye: a seeker dives
+            // on it and a crew's sight is laid on it (`Head.deck`).  Measuring the
+            // window and the reach against the same point is what makes one scan serve
+            // both, and the deck is where the hull's mass is
+            var target_at = Head.deck(base_pos, height);
+            var to = new Vec3(target_at.x - eye.x, target_at.y - eye.y, target_at.z - eye.z);
+            float dist = to.len;
+            if (!(dist > 1e-3f) || dist > reach) continue;
+            if (resolve > 0f && dist > Defs.resolve_range(type, fov, resolve)) continue;
+            if (to.dot(axis) / dist < cos_fov) continue;
+            into[found++] = new Cand(id, base_pos, height, dist, (byte)type);
+        }
+        return found;
+    }
+
+    /// <summary>Which side a hull fights for, or -1 for an id that is not a hull that
+    /// may be fought at all (a wreck, a corpse, a puff, a round).  The same answer the
+    /// candidate filter uses, so "is this still a hull I may work" and "may I find it"
+    /// are one table.</summary>
+    public static int faction_of(World world, int tid)
+    {
+        read_tables(world);
+        return tid >= 0 && tid < world.scan_fac.Length ? world.scan_fac[tid] : -1;
+    }
+
+    private static void read_tables(World world)
+    {
+        // the picture is the world's, so two worlds in one process cannot answer for
+        // each other, and it is rebuilt once per tick (`World.scan_tick`)
+        if (world.scan_tick == world.tick) return;
+        world.scan_tick = world.tick;
+        var e = world.ecs;
+        int n = e.alive.Length;
+        if (world.scan_fac.Length < n)
+        {
+            world.scan_fac = new sbyte[n];
+            world.scan_etype = new byte[n];
+            world.scan_lock = new byte[n];
+        }
+        var fac_t = world.scan_fac;
+        var etype_t = world.scan_etype;
+        Array.Fill(fac_t, (sbyte)-1);
+        Array.Clear(world.scan_lock);
+        foreach (var g in e.groups("combat", "faction", "etype"))
+        {
+            var fac = g.u8("faction");
+            var etype = g.u8("etype");
+            var ids = g.ids;
+            for (int k = 0; k < g.n; k++)
+            {
+                int id = ids[k];
+                fac_t[id] = (sbyte)fac[k];
+                etype_t[id] = etype[k];
+            }
+        }
+        foreach (var g in e.groups("lockable"))
+        {
+            var ids = g.ids;
+            for (int k = 0; k < g.n; k++) world.scan_lock[ids[k]] = 1;
+        }
+    }
+}

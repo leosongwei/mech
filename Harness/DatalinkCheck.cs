@@ -162,6 +162,7 @@ public static class DatalinkCheck
         Guidance(ref bad);
         Fire(ref bad);
         RoundReport(ref bad);
+        Volley(ref bad);
 
         e.validate();
         return bad == 0 ? 0 : 1;
@@ -265,6 +266,86 @@ public static class DatalinkCheck
         Line("link-pick", $"contact live {blind.src}, gun-only crew: acquired"
                           + $" {blind.acquired}, gun {blind.arm}",
              blind.src == VisibilitySource.Datalink && !blind.acquired && !blind.arm, ref bad);
+    }
+
+    /// <summary>A volley at two hulls standing together, fired from behind a screen that
+    /// blocks the shooter's own sight: each round must keep the hull its launcher named.
+    ///
+    /// The launcher sees neither hull - the screen is across its line and the picture is
+    /// the side's (one observer behind the pair) - so the round's own optics are its only
+    /// source at first.  A round that drops the id the moment its own line is cut walks a
+    /// memory and then takes whichever hull it happens to see first, and two rounds
+    /// fired together all take the same one.  What is measured is the hull each round is
+    /// locked on when the flight ends.
+    /// </summary>
+    private static void Volley(ref int bad)
+    {
+        var world = new World(7, "range");
+        world.systems.Remove(Modes.Range.Targets.run);
+        world.systems.Remove(Modes.Range.Interceptor.run);
+        var e = world.ecs;
+        Clean(world);
+        var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
+        var wd = Defs.WEAPONS[Defs.WID_TOPATTACK];
+        int shooter = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+                                       weapons: new[] { Defs.WID_TOPATTACK, Defs.WID_TOPATTACK },
+                                       crew: false);
+        // two hulls 40 m apart, and a screen the shooter cannot see past
+        int hullA = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 900f, sz,
+                                     weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        int hullB = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 900f, sz + 40f,
+                                     weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        // ...and one red observer beside them keeping both contacts current
+        int observer = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx + 1200f,
+                                        sz + 20f, weapons: new[] { Defs.WID_NONE, Defs.WID_NONE },
+                                        crew: false);
+        var eye0 = Weapons.aim_of(world, shooter).Item1;
+        var at = e.fv("pos").get3(hullA);
+        int puff = e.create(Components.PUFF_COMPS);
+        e.fv("pos").set3(puff, new Vec3(eye0.x + 400f,
+                                        (eye0.y + at.y) * 0.5f, sz));
+        e.fv("smoke_r").set3(puff, Defs.SMOKE_FLAT[0], Defs.SMOKE_FLAT[0], Defs.SMOKE_FLAT[0]);
+        e.fv("smoke_s")[puff] = 1f;
+        // the observer is static and the pair is 40 m wide inside its 80-degree cone, so
+        // one laying is enough for the whole row
+        Aim(world, observer, hullA);
+        for (int t = 0; t < 3; t++)
+        {
+            e.fv("smoke_t")[puff] = Defs.SMOKE_LIFE;
+            world.update(DT);
+        }
+        // two rounds, each told its own hull, seeded the way `Weapons.fire` seeds them
+        var rounds = new int[2];
+        int[] tell = { hullA, hullB };
+        for (int k = 0; k < 2; k++)
+        {
+            Aim(world, shooter, tell[k]);
+            var had = new HashSet<int>(world.projectiles());
+            Weapons.fire(world, shooter, k, Defs.WID_TOPATTACK, wd, tell[k]);
+            e.iv("mag").set(shooter, k, wd.mag);
+            rounds[k] = -1;
+            foreach (int id in world.projectiles())
+                if (e.uv("proj_wid")[id] == Defs.WID_TOPATTACK && !had.Contains(id)) { rounds[k] = id; break; }
+        }
+        var lock_on = new int[2];
+        lock_on[0] = lock_on[1] = -1;
+        for (int t = 0; t < (int)(40f / DT); t++)
+        {
+            e.fv("smoke_t")[puff] = Defs.SMOKE_LIFE;
+            world.update(DT);
+            for (int k = 0; k < 2; k++)
+            {
+                if (rounds[k] < 0 || !e.is_alive(rounds[k])) continue;
+                int tgt = e.iv("target")[rounds[k]];
+                if (tgt >= 0) lock_on[k] = tgt;
+            }
+            if (rounds[0] >= 0 && rounds[1] >= 0 && !e.is_alive(rounds[0])
+                && !e.is_alive(rounds[1])) break;
+        }
+        Line("link-volley", $"two hulls 40 m apart: round A on {lock_on[0]}, round B on"
+                            + $" {lock_on[1]} (A={hullA}, B={hullB})",
+             lock_on[0] == hullA && lock_on[1] == hullB, ref bad);
+        e.validate();
     }
 
     /// <summary>What a guided round's own eye is worth to the side: a hull nobody can

@@ -111,12 +111,24 @@ public static class Seeker
         int mine = c.faction[i];
 
         // ---- the lock we had, if it is still a lock -------------------------
+        //
+        // "Lock" means the round knows where *the hull its launcher named* is, and the
+        // side's picture counts exactly as its own optics do: a round fired from behind
+        // a screen at a hull a friendly vehicle is watching keeps that hull, and flies
+        // at the truth instead of at a walked guess.  What the datalink may not do is
+        // hand the round a *different* one - that is the acquire branch below, and it
+        // asks for the round's own sight line (`docs/product/systems/seekers.md` §1.4).
+        //
+        // Without this, every round drops its id the moment its own line is cut and
+        // then takes whichever hull it happens to see first, which is what a volley at
+        // two hulls standing together looks like from the ground: every round on one of
+        // them (`--check datalink: link-volley`).
         int tid = c.target[i];
         if (tid >= 0 && Scan.faction_of(world, tid) != mine && e.is_alive(tid))
         {
             var deck = Head.deck(world, tid);
             string why = Sight.why(world, eye, deck);
-            if (why.Length == 0)
+            if (why.Length == 0 || Datalink.known(world, mine, tid))
             {
                 _hold(world, c, i, tid, deck, e.fv("vel").get3(tid));
                 return;

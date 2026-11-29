@@ -508,3 +508,9 @@ c.gaze.set_pair(r.index, yaw, MathUtil.clamp(pitch, PITCH_MIN, PITCH_MAX));
 * **顺手修了一处既有缺陷**：`Wheel.slot_of` 在方位恰为 ±π 时把"正后方"算成两格（`(π+π)/STEP`
   浮点上给 17.999998），于是正后方持续照射的激光永远武装不了 0.5 s。加半个 epsilon 修好，
   由 `--check gaze` 的 `laser` 一行守。
+
+* **锁的判据比设计时宽了一条**：`Systems/Seeker.cs` 的"保持"除了弹自己的视线，也接受本方
+  数据链对**发射车点名那台车**的当前观察（两者等价，见 `seekers.md` §1.3）。设计里写的是
+  "出膛后只有弹体物理视线"，实测结果是齐射会退化：一发弹自己的视线一断就丢 id，退化成
+  "看见谁打谁"，两台挨着的车在三度锥里几乎同向，几发弹全扑到同一台上（`--check datalink:
+  link-volley`）。换车（acquire）仍然只要弹自己的视线，这一半没变。

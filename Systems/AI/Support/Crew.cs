@@ -31,12 +31,15 @@ public class CrewColumns : Columns<CrewRow>
     public int[] mag = null!, target = null!, threat = null!, nav_route = null!;
     public byte[] etype = null!, faction = null!, weapon = null!, trigger = null!;
     public byte[] state = null!, cover = null!, goal = null!, lane = null!;
-    // the aperture: where it looks, where it was told to look, which of the five
-    // `AiGaze` words says why, and the sweep's own freshness (`Wheel.eye`).  What has
-    // been thrown at this crew lately is a wheel of its own
+    // the aperture: where it looks, where it was told to look, which of the
+    // `GazeState` words says why, and the sweep's own freshness (`Wheel.eye`).  What
+    // has been thrown at this crew lately is a wheel of its own
     // (`Systems/AI/Support/Wheel.cs`), bound by the systems that own one because a
-    // man carries no warning receiver.
+    // man carries no warning receiver.  Direction is two lanes per pointing
+    // (`Systems/Sight/Columns.cs`).
     public float[] gaze = null!, gaze_cmd = null!, eye = null!;
+    public float[] gaze_eye = null!, gaze_rate = null!;
+    public float[] gaze_fov = null!, gaze_reach = null!, gaze_resolve = null!;
     public byte[] gaze_state = null!;
 
     internal static readonly string[] names =
@@ -46,7 +49,8 @@ public class CrewColumns : Columns<CrewRow>
         "nav_x", "nav_z", "nav_speed", "nav_route",
         "mag", "target", "ai_threat",
         "etype", "faction", "weapon", "trigger", "ai_state", "ai_cover", "ai_goal", "lane",
-        "gaze_yaw", "gaze_cmd", "ai_gaze", "eye", "ai_src",
+        "gaze", "gaze_cmd", "gaze_state", "eye", "ai_src",
+        "gaze_eye", "gaze_rate", "gaze_fov", "gaze_reach", "gaze_resolve",
     };
 
     /// <summary>Every crew, whatever platform or mission.</summary>
@@ -71,8 +75,11 @@ public class CrewColumns : Columns<CrewRow>
         etype = g.u8("etype"); faction = g.u8("faction"); weapon = g.u8("weapon");
         trigger = g.u8("trigger"); state = g.u8("ai_state"); cover = g.u8("ai_cover");
         goal = g.u8("ai_goal"); lane = g.u8("lane");
-        gaze = g.f("gaze_yaw"); gaze_cmd = g.f("gaze_cmd"); gaze_state = g.u8("ai_gaze");
+        gaze = g.f("gaze"); gaze_cmd = g.f("gaze_cmd"); gaze_state = g.u8("gaze_state");
         eye = g.f("eye");
+        gaze_eye = g.f("gaze_eye"); gaze_rate = g.f("gaze_rate");
+        gaze_fov = g.f("gaze_fov"); gaze_reach = g.f("gaze_reach");
+        gaze_resolve = g.f("gaze_resolve");
         src = g.u8("ai_src");
     }
 
@@ -211,21 +218,44 @@ public readonly struct CrewRow : IRow<CrewColumns>
 
     // ---- the aperture: where the crew is *looking* ---------------------------
     //
-    // A second axis beside the gun's.  `Watch.turn` is the only writer of `gaze`
-    // and `Watch.run` the only writer of `gaze_cmd` and `gaze_state`
-    // (`Systems/AI/Watch.cs`); `Systems/AI/Sense.cs` reads the first as the window
+    // A second axis beside the gun's, and the same head a guided round carries
+    // (`Systems/Sight/`).  `Slew` is the only writer of `gaze`, `Watch.run` and
+    // `Sight.Link` the only writers of `gaze_cmd` and `gaze_state`
+    // (`Systems/AI/Watch.cs`); `Systems/Sight/Scan.cs` reads the first as the window
     // a candidate has to sit in.  The fire control (`sight_*`, `turret_yaw`, `yaw`)
     // is untouched by all of it.
+    //
+    // Yaw and pitch are two lanes of one pointing: `gaze` / `gaze_cmd` are the pairs
+    // and the scalar accessors below are the bearing alone, which is what the wheel,
+    // the wire and a datalink cone read.
 
-    public float gaze
-    {
-        get => _c.gaze[i];
-        set => _c.gaze[i] = value;
-    }
+    public float gaze => _c.gaze[i * 2];
+    public float gaze_pitch => _c.gaze[i * 2 + 1];
     public float gaze_cmd
     {
-        get => _c.gaze_cmd[i];
-        set => _c.gaze_cmd[i] = value;
+        get => _c.gaze_cmd[i * 2];
+        set => _c.gaze_cmd[i * 2] = value;
+    }
+    public float gaze_cmd_pitch
+    {
+        get => _c.gaze_cmd[i * 2 + 1];
+        set => _c.gaze_cmd[i * 2 + 1] = value;
+    }
+    /// <summary>Point the head at a place, both lanes at once.</summary>
+    public void aim_at(Vec3 point, byte why)
+    {
+        var eye = this.eye;
+        var (yaw, pitch) = MathUtil.angles_to(point.x - eye.x, point.y - eye.y, point.z - eye.z);
+        gaze_cmd = yaw;
+        gaze_cmd_pitch = pitch;
+        gaze_state = why;
+    }
+    /// <summary>Point the head at a bearing, level.</summary>
+    public void aim(float yaw, byte why)
+    {
+        gaze_cmd = yaw;
+        gaze_cmd_pitch = 0f;
+        gaze_state = why;
     }
     public ref byte gaze_state => ref _c.gaze_state[i];
 
@@ -281,12 +311,18 @@ public readonly struct CrewRow : IRow<CrewColumns>
         _c.src[i] = 0;
     }
 
-    /// <summary>The eye the crew looks through: a mech's panoramic sight on its
-    /// roof (`MathUtil.sight_eye`, the same point the client's camera sits in), or
-    /// three quarters of the way up anything else.</summary>
-    public Vec3 eye => etype == Defs.ETYPE_MECH
-        ? MathUtil.sight_eye(pos, _c.yaw[i])
-        : new Vec3(pos.x, pos.y + Defs.UNIT_DEFS[etype].height * 0.75f, pos.z);
+    /// <summary>The unit vector the head looks down, built from its pair.</summary>
+    public Vec3 gaze_axis => MathUtil.dir_from(_c.gaze[i * 2], _c.gaze[i * 2 + 1]);
+
+    public float gaze_fov => _c.gaze_fov[i];
+    public float gaze_reach => _c.gaze_reach[i];
+    public float gaze_resolve => _c.gaze_resolve[i];
+
+    /// <summary>The eye the crew looks through: the optical window of its sight head,
+    /// written by the mount that carries it (`Gunnery` for a hull, `Systems/Sight/`
+    /// reads it).  A mech's drum stands on its roof, a man's sensor on his shoulders
+    /// (`Head.eye_of`).</summary>
+    public Vec3 eye => new(_c.gaze_eye[i * 3], _c.gaze_eye[i * 3 + 1], _c.gaze_eye[i * 3 + 2]);
 }
 
 /// <summary>The aiming platform a crew stands on: how its sight is mounted, which

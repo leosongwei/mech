@@ -27,8 +27,9 @@ namespace Mech.Server.Systems.AI;
 public static class Wheel
 {
     /// <summary>Slots around the horizon.  18 x 20 deg: the aperture's window is
-    /// +-40 deg (`Watch.CONE`), i.e. four slots, so quantising a bearing to a slot
-    /// centre costs no field of view and the sweep visits twelve slots in a turn.</summary>
+    /// +-40 deg (`Defs.BEAM_CONE`, the crew head's `gaze_fov`), i.e. four slots, so
+    /// quantising a bearing to a slot centre costs no field of view and the sweep
+    /// visits twelve slots in a turn.</summary>
     public const int SLOTS = 18;
 
     /// <summary>rad; one slot.</summary>
@@ -53,12 +54,19 @@ public static class Wheel
     /// the one it is turning to.  The same figure `ThreatScore.SWITCH` uses.</summary>
     public const float SWITCH = 1.25f;
 
-    /// <summary>rad; "the head has arrived": one tick of travel at `Watch.RATE`.</summary>
+    /// <summary>rad; "the head has arrived": one tick of travel at `Slew.RATE`.</summary>
     public const float TURN_EPS = 0.09f;
 
-    /// <summary>Which slot a bearing falls in, `-pi..pi` mapped to `0..17`.</summary>
+    /// <summary>Which slot a bearing falls in, `-pi..pi` mapped to `0..17`.
+    ///
+    /// The step is added to the division before the floor, so a bearing on a slot
+    /// boundary belongs to the slot above it and the wrap point itself is one slot:
+    /// `(pi + pi) / STEP` is 18.0 in exact arithmetic and 17.999998 in floats, and
+    /// without the nudge a line held dead astern would alternate between slot 17 and
+    /// slot 0 every tick - which is a laser whose continuous coverage never
+    /// accumulates (`Wheel.paint`).</summary>
     public static int slot_of(float yaw) =>
-        (int)MathF.Floor((MathUtil.wrap_pi(yaw) + MathF.PI) / STEP) % SLOTS;
+        (int)MathF.Floor((MathUtil.wrap_pi(yaw) + MathF.PI) / STEP + 1e-4f) % SLOTS;
 
     /// <summary>The bearing a slot stands for: its centre, `-pi + (s + 0.5) * STEP`.</summary>
     public static float centre(int slot) => -MathF.PI + (slot + 0.5f) * STEP;

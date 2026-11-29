@@ -54,9 +54,9 @@ public static class Check
         e.fv("turret_yaw")[eid] = 0f;
         e.fv("sight_yaw")[eid] = 0f;
         e.fv("sight_pitch")[eid] = 0f;
-        if (!e.has(eid, "gaze_yaw")) return;      // a pilot's hull has no aperture
-        e.fv("gaze_yaw")[eid] = 0f;
-        e.fv("gaze_cmd")[eid] = 0f;
+        if (!e.has(eid, "gaze")) return;          // a pilot's hull has no aperture
+        e.fv("gaze").set(eid, 0, 0f);
+        e.fv("gaze_cmd").set(eid, 0, 0f);
     }
 
     /// <summary>Run a scripted battle as fast as the CPU allows.</summary>

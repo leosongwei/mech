@@ -46,21 +46,19 @@ public static class Weapons
         var e = world.ecs;
         var pos = e.fv("pos").get3(eid);
         int etype = e.uv("etype")[eid];
+        float h = Defs.UNIT_DEFS.TryGetValue(etype, out var d) ? d.height : 1.8f;
         if (etype == Defs.ETYPE_MECH)
         {
             // the head is bolted to the hull, so the hull's yaw places the eye
-            var origin = MathUtil.sight_eye(pos, e.fv("yaw")[eid]);
-            return (origin, e.fv("sight_yaw")[eid], e.fv("sight_pitch")[eid]);
+            return (Head.eye_of(pos, etype, e.fv("yaw")[eid], h),
+                    e.fv("sight_yaw")[eid], e.fv("sight_pitch")[eid]);
         }
         if (etype == Defs.ETYPE_APC)
         {
-            float yaw = e.fv("turret_yaw")[eid];
-            float pitch = e.fv("pitch")[eid];
-            float h = Defs.UNIT_DEFS[etype].height;
-            return (new Vec3(pos.x, pos.y + h * 0.85f, pos.z), yaw, pitch);
+            return (Head.eye_of(pos, etype, e.fv("turret_yaw")[eid], h),
+                    e.fv("turret_yaw")[eid], e.fv("pitch")[eid]);
         }
-        float hh = Defs.UNIT_DEFS.TryGetValue(etype, out var d) ? d.height : 1.8f;
-        return (new Vec3(pos.x, pos.y + hh * 0.8f, pos.z),
+        return (Head.eye_of(pos, etype, e.fv("yaw")[eid], h),
                 e.fv("yaw")[eid], e.fv("pitch")[eid]);
     }
 
@@ -353,7 +351,7 @@ public static class Weapons
         bool usable = true;
         if (kind == 3 && target >= 0)
         {
-            var roof = Seeker.roof(world, target);
+            var roof = Head.deck(world, target);
             if (Visibility.source(world, eid, target, roof) != VisibilitySource.None)
             {
                 mem = roof;
@@ -402,7 +400,7 @@ public static class Weapons
         {
             Vec3 o;
             if (orbit is Vec3 given) o = given;
-            else if (target >= 0) o = Seeker.roof(world, target);
+            else if (target >= 0) o = Head.deck(world, target);
             else o = aimed_ground(world, eid)
                      ?? origin + MathUtil.dir_from(yaw, 0f) * Defs.DRONE_REACH;
             circle = new Vec3(o.x, 0f, o.z);

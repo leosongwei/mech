@@ -28,8 +28,8 @@ public static class GazeCheck
         world.systems.Remove(Modes.Range.Interceptor.run);
         var e = world.ecs;
         var (sx, sz) = Spot(world);
-        Console.WriteLine($"gaze: crew at ({sx:0}, {sz:0}), window ±{Watch.CONE * 180f / MathF.PI:0} deg, "
-                          + $"{Watch.RATE * 180f / MathF.PI:0} deg/s, {Wheel.SLOTS} slots of"
+        Console.WriteLine($"gaze: crew at ({sx:0}, {sz:0}), window ±{Defs.BEAM_CONE * 180f / MathF.PI:0} deg, "
+                          + $"{Slew.RATE * 180f / MathF.PI:0} deg/s, {Wheel.SLOTS} slots of"
                           + $" {Wheel.STEP * 180f / MathF.PI:0} deg");
         int bad = 0;
         foreach (var kv in world.base_entity)
@@ -43,7 +43,7 @@ public static class GazeCheck
             for (int t = 0; t < (int)(40f / DT); t++)
             {
                 Step(world, crew);
-                int s = Wheel.slot_of(e.fv("gaze_yaw")[crew]);
+                int s = Wheel.slot_of(e.fv("gaze").get(crew, 0));
                 seen[s] = true;
                 if (!Wheel.in_front(s, 0f)) rear++;
             }
@@ -95,17 +95,17 @@ public static class GazeCheck
         {
             int crew = Crew(world, sx, sz);
             Clean(world, crew);
-            e.fv("gaze_yaw")[crew] = 0f;
+            e.fv("gaze").set(crew, 0, 0f);
             float want = MathF.PI / 2f, t = 0f, g = 0f;
             while (t < 2f && MathF.Abs(MathUtil.wrap_pi(want - g)) > 0.01f)
             {
-                g = MathUtil.turn_toward(g, want, Watch.RATE * DT);
+                g = MathUtil.turn_toward(g, want, Slew.RATE * DT);
                 t += DT;
             }
-            float theory = (MathF.PI / 2f) / Watch.RATE;
+            float theory = (MathF.PI / 2f) / Slew.RATE;
             bool ok = MathF.Abs(t - theory) <= 2f * DT;
             Line("slew", $"90 deg: {t:0.00} s measured, {theory:0.00} s at"
-                         + $" {Watch.RATE * 180f / MathF.PI:0} deg/s", ok, ref bad);
+                         + $" {Slew.RATE * 180f / MathF.PI:0} deg/s", ok, ref bad);
             Clean(world, -1);
         }
 
@@ -122,7 +122,7 @@ public static class GazeCheck
             while (t < 4f && MathF.Abs(MathUtil.wrap_pi(Gaze(world, crew) - Wheel.centre(slot))) > 0.15f)
             {
                 Step(world, crew); t += DT;
-                if (State(world, crew) is AiGaze.ALARM or AiGaze.ALARM_TURN) alarmed = true;
+                if (State(world, crew) is GazeState.crew_alarm or GazeState.crew_alarm_turn) alarmed = true;
             }
             bool hot = Left(world, crew, "alarm", slot) > 0f;
             bool on = MathF.Abs(MathUtil.wrap_pi(Gaze(world, crew) - Wheel.centre(slot))) <= 0.15f;
@@ -144,7 +144,7 @@ public static class GazeCheck
             {
                 Flare(world, crew, from);
                 for (int i = 0; i < 3; i++) Step(world, crew);
-                int now = Wheel.slot_of(e.fv("gaze_cmd")[crew]);
+                int now = Wheel.slot_of(e.fv("gaze_cmd").get(crew, 0));
                 if (took && now != last) changes++;
                 if (now == Wheel.slot_of(from)) took = true;
                 last = now;
@@ -171,7 +171,7 @@ public static class GazeCheck
                     float g = Gaze(world, crew);
                     if (MathF.Abs(MathUtil.wrap_pi(g - Wheel.centre(a))) < 0.2f) hit_a = true;
                     if (MathF.Abs(MathUtil.wrap_pi(g - Wheel.centre(b))) < 0.2f) hit_b = true;
-                    ticks++; if (State(world, crew) == AiGaze.ALARM_TURN) turning++;
+                    ticks++; if (State(world, crew) == GazeState.crew_alarm_turn) turning++;
                 }
             }
             Line("two-way", $"alternating +z / -z: reached both slots {hit_a && hit_b},"
@@ -208,7 +208,7 @@ public static class GazeCheck
             bool armed = MathF.Abs(t - Suppress.PAINT_ARM) <= 3f * DT;
             // the head ends up in the *slot*, not on the designator: once it has
             // turned far enough the painter itself is inside the window, and from
-            // there the belief takes over and aims at the hull (`AiGaze.TARGET`)
+            // there the belief takes over and aims at the hull (`GazeState.crew_target`)
             float turn = 0f;
             while (turn < 3f && Wheel.slot_of(Gaze(world, crew)) != slot)
             {
@@ -228,25 +228,25 @@ public static class GazeCheck
             int painter = Painter(world, crew, MathF.PI);
             int slot = Wheel.slot_of(MathF.PI);
             float peak = 0f;
-            byte worst = AiGaze.SWEEP;
+            byte worst = GazeState.crew_sweep;
             for (int k = 0; k < 5; k++)
             {
                 for (int i = 0; i < 9; i++)                          // 0.30 s on
                 {
                     Lay(world, painter, crew); Step(world, crew);
                     peak = MathF.Max(peak, LaserLeft(world, crew, slot));
-                    if (State(world, crew) != AiGaze.SWEEP) worst = State(world, crew);
+                    if (State(world, crew) != GazeState.crew_sweep) worst = State(world, crew);
                 }
                 for (int i = 0; i < 9; i++)                          // 0.30 s off
                 {
                     e.row_f(painter, "sight_yaw", out int q3)[q3] += 0.5f;
                     Step(world, crew);
-                    if (State(world, crew) != AiGaze.SWEEP) worst = State(world, crew);
+                    if (State(world, crew) != GazeState.crew_sweep) worst = State(world, crew);
                 }
             }
             Line("laser-off", $"0.30 s on / 0.30 s off: peak {peak:0.00} s,"
-                              + $" state stayed {(worst == AiGaze.SWEEP ? "SWEEP" : "alarmed")}",
-                 peak <= 0f && worst == AiGaze.SWEEP, ref bad);
+                              + $" state stayed {(worst == GazeState.crew_sweep ? "SWEEP" : "alarmed")}",
+                 peak <= 0f && worst == GazeState.crew_sweep, ref bad);
             Clean(world, -1);
         }
 
@@ -287,23 +287,23 @@ public static class GazeCheck
                                           -1, crew: false);
             int slot = Wheel.slot_of(0f);
             float t = 0f;
-            while (t < 4f && State(world, crew) != AiGaze.TARGET)
+            while (t < 4f && State(world, crew) != GazeState.crew_target)
             {
                 Step(world, crew); t += DT;
             }
-            bool engaged = State(world, crew) == AiGaze.TARGET;
+            bool engaged = State(world, crew) == GazeState.crew_target;
             e.destroy(target);
             // look away by hand: the wheel has to be what brings the head back
-            e.fv("gaze_cmd")[crew] = -MathF.PI * 0.5f;
+            e.fv("gaze_cmd").set(crew, 0, -MathF.PI * 0.5f);
             float after = 0f;
             for (int i = 0; i < 120; i++)                      // the belief walks out (4 s)
             { Step(world, crew); after += DT; }
             bool back = MathF.Abs(MathUtil.wrap_pi(Gaze(world, crew) - Wheel.centre(slot))) < 0.25f
-                        && State(world, crew) != AiGaze.SWEEP;
+                        && State(world, crew) != GazeState.crew_sweep;
             float left = Left(world, crew, "tgt", slot);
             for (int i = 0; i < 300; i++)                      // ...and the sighting expires (10 s)
             { Step(world, crew); after += DT; }
-            bool ended = State(world, crew) == AiGaze.SWEEP && Left(world, crew, "tgt", slot) <= 0f;
+            bool ended = State(world, crew) == GazeState.crew_sweep && Left(world, crew, "tgt", slot) <= 0f;
             Line("sighting", $"killed at {t:0.00} s, went back to the bearing {back},"
                              + $" then swept {ended}", engaged && back && ended, ref bad);
             Clean(world, -1);
@@ -316,7 +316,7 @@ public static class GazeCheck
             int target = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 1500f, sz,
                                           -1, crew: false);
             float t = 0f;
-            while (t < 4f && State(world, crew) != AiGaze.TARGET)
+            while (t < 4f && State(world, crew) != GazeState.crew_target)
             {
                 world.update(DT); Pin(world, crew); t += DT;
             }
@@ -325,7 +325,7 @@ public static class GazeCheck
             for (int i = 0; i < 30; i++)
             {
                 Step(world, crew);
-                if (State(world, crew) != AiGaze.TARGET) stayed = false;
+                if (State(world, crew) != GazeState.crew_target) stayed = false;
             }
             Line("target-first", $"shot at from +z while engaged: state stayed TARGET {stayed}",
                  stayed, ref bad);
@@ -345,7 +345,7 @@ public static class GazeCheck
             while (t < 5f && e.iv("target")[crew] != target)
             {
                 Step(world, crew); t += DT;
-                if (State(world, crew) is AiGaze.ALARM or AiGaze.ALARM_TURN) turned = true;
+                if (State(world, crew) is GazeState.crew_alarm or GazeState.crew_alarm_turn) turned = true;
             }
             var (eye, _, _) = Weapons.aim_of(world, crew);
             var at = Body(world, target);
@@ -355,7 +355,7 @@ public static class GazeCheck
             bool acquired = e.iv("target")[crew] == target;
             bool fresh = acquired && e.fv("ai_tgt").get(crew, 6) == 0f;
             bool on = acquired && MathF.Abs(MathUtil.wrap_pi(Gaze(world, crew) - bearing))
-                      <= Watch.CONE;
+                      <= Defs.BEAM_CONE;
             var tp = e.fv("pos").get3(target);
             var td = Defs.UNIT_DEFS[Defs.ETYPE_APC];
             float dx = tp.x - eye.x, dy = tp.y + td.height * 0.5f - eye.y;
@@ -466,7 +466,7 @@ public static class GazeCheck
             bool no_wheel = !e.has(crew, "alarm") && !e.has(crew, "laser") && !e.has(crew, "tgt");
             bool sweeps = e.has(crew, "eye");
             for (int i = 0; i < 90; i++) Step(world, crew);
-            bool search = State(world, crew) == AiGaze.SWEEP;
+            bool search = State(world, crew) == GazeState.crew_sweep;
             Line("foot", $"rifleman: no wheel {(no_wheel ? "yes" : "NO")}, sweeps {(sweeps ? "yes" : "NO")},"
                          + $" state {(search ? "SWEEP" : "other")}",
                  no_wheel && sweeps && search, ref bad);
@@ -498,9 +498,9 @@ public static class GazeCheck
         if (!ok) bad++;
     }
 
-    private static float Gaze(World world, int crew) => world.ecs.fv("gaze_yaw")[crew];
+    private static float Gaze(World world, int crew) => world.ecs.fv("gaze").get(crew, 0);
 
-    private static byte State(World world, int crew) => world.ecs.uv("ai_gaze")[crew];
+    private static byte State(World world, int crew) => world.ecs.uv("gaze_state")[crew];
 
     /// <summary>Column 0 of a wheel slot: what is left of the report.</summary>
     private static float Left(World world, int crew, string comp, int slot) =>

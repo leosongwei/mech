@@ -50,8 +50,9 @@ battle 的块是 `Systems.AI.Pipeline.battle()`，一个扁平列表，顺序写
 Threats  本 tick 的制导弹丸，全场只算一次     → ai_threat
 Intercept 谁有弹冲着自己来                    → ai_cover / ai_threat
 Sense.link_wheel 扫描钟到点的机组写数据链方位    → tgt（低权重，不存目标 ID）
-Watch.run 注意力用上一 tick 的信念决定看哪儿    → ai_gaze / gaze_cmd，并读四张方位轮盘
-Watch.turn 孔径按 150 °/s 转过去               → gaze_yaw
+Link.run   当前数据链方位写进低权重 tgt 轮盘
+Watch.run 注意力用上一 tick 的信念决定看哪儿    → gaze_state / gaze_cmd，并读四张方位轮盘
+Slew.hull  孔径按 150 °/s 把 gaze 的两格转过去  → gaze
 Sense     每机组一次瞭望，只在这个窗口里找      → ai_tgt（信念）与 target
 Front     车道的状态机                        → nav_route / nav_speed
 Raid      破袭队的规划与任务                   → ai_state / 路线
@@ -131,7 +132,7 @@ Impact.run
 | `Expire` | **在所有移动之前**：它数 `proj_age` / `proj_life`，打光电池或导线的弹在这里写一条 t=0 的接触（`HIT_EXPIRE` / `HIT_VANISH`）就站住不动了。它同时 `world.sweep.begin()`，开本 tick 的腿列表 |
 | `Arm` | 本 tick 唯一的归零点：给每一颗弹重新装填 `first_hit_record`（被 `Expire` 判死的弹保持它的接触，`first_hit_t <= 1`），把 `(proj_prev, pos)` 这条腿的起点写下来，并把有翼弹的 `acc` / `a_dir` / `a_want` 清零。因此十一个 pass 共享同一条判死规则（`Flights.flying`）。十一个 stage 的清单以这一段为准 |
 | `Ballistic` | 子弹没有气动外形，七列气动状态不在它的 archetype 里，所以它自己积那一步抛物线 |
-| `Guidance.*` | 按制导 tag 一个 pass 一种律，没有 `proj_kind` 分支；无制导的火箭没有这一步，`a_dir` / `a_want` 恒为零。`Guidance.Loiter` 是唯一一个自己找目标的：没有锁时它调 `Seeker.scan` 把首捕写进 `target` / `tgt_mem` / `tgt_vel`，有锁时才用 `Seeker.track` |
+| `Guidance.*` | 按制导 tag 一个 pass 一种律，没有 `proj_kind` 分支；无制导的火箭没有这一步，`a_dir` / `a_want` 恒为零。制导律只读锁定结果：`target` / `tgt_mem` / `tgt_vel` / `stare_ok` 由前面的 `Seeker` 一个 pass 定下来 |
 | `Airflow` / `AoA` | 读的都是**同一份 tick 前状态**：`vel` 没有被动过，所以四个力是"同刻求和"，而不是分四步各改一次 `vel`。中间量（`vhat` / `q` / `cl` / `nose`）落在组件里 |
 | `Lift` / `Drag` / `Thrust` / `Gravity` | 四个力 stage **只往 `acc` 里加**，彼此不读对方。顺序因此只决定浮点加法的结合，不是语义。两个推力 stage 不冲突：`Thrust` 问的是"点火窗口开了没有"，游荡弹药没有窗口（`ignite = burn = 0`），由 `Thrust.Commanded` 按速度误差开油门 |
 | `Integrate` | 唯一改 `vel` 的地方（子弹除外）：`vel += acc*dt`，再做一次 `maxvel` 归一化，最后把 `(proj_prev, pos)` 这条腿发布给球表。它也是唯一 `sweep.add` 的地方 |

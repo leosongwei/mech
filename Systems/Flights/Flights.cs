@@ -40,6 +40,12 @@ public static partial class Flights
         r.vel = v;
         var p1 = new Vec3(p0.x + v.x * dt, p0.y + v.y * dt, p0.z + v.z * dt);
         r.pos = p1;
+        // the sight head's window is the round's own nose, so it is placed by the one
+        // stage that moves the round
+        if (r.columns.gaze_eye is float[] eye)
+        {
+            eye[r.index * 3] = p1.x; eye[r.index * 3 + 1] = p1.y; eye[r.index * 3 + 2] = p1.z;
+        }
         r.trav += MathF.Sqrt(v.x * v.x + v.y * v.y + v.z * v.z) * dt;
         world.sweep.add(r.eid, p0, p1);
     }

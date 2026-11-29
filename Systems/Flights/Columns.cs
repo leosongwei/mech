@@ -23,6 +23,10 @@ public static partial class Flights
         public float[] hit_t = null!, hit_gap = null!;
         public byte[] wid = null!, hit_kind = null!, hit_mod = null!;
         public int[] src = null!, hit_unit = null!;
+        /// <summary>The round's optical window, where it owns a sight head
+        /// (`Systems/Sight/`): its nose.  Written by the one stage that moves the round,
+        /// so a head's eye is where the round is.</summary>
+        public float[]? gaze_eye;
 
         internal static readonly string[] names =
         {
@@ -50,6 +54,7 @@ public static partial class Flights
             wid = g.u8("proj_wid"); hit_kind = g.u8("first_hit_kind");
             hit_mod = g.u8("first_hit_mod");
             src = g.i("proj_src"); hit_unit = g.i("first_hit_unit");
+            gaze_eye = g.has("gaze_eye") ? g.f("gaze_eye") : null;
         }
 
         public override RoundRow row(int i) => new RoundRow(this, i);
@@ -139,10 +144,12 @@ public static partial class Flights
     public sealed class TopColumns : RoundColumns
     {
         public float[] tvel = null!;
+        public float[] mem = null!;
+        public byte[] stare = null!;
         public float[] adir = null!, awant = null!;
 
-        private static readonly string[] top_names = Components.Cat(names, "tgt_vel",
-                                                                    "a_dir", "a_want");
+        private static readonly string[] top_names = Components.Cat(
+            Components.Cat(names, "tgt_vel", "tgt_mem", "stare_ok"), "a_dir", "a_want");
         public static readonly string[] OnTop = Components.Cat(top_names, "top_attack");
 
         public TopColumns(Group g) : base(g) { }
@@ -153,8 +160,13 @@ public static partial class Flights
         {
             base.bind(g);
             tvel = g.f("tgt_vel");
+            mem = g.f("tgt_mem"); stare = g.u8("stare_ok");
             adir = g.f("a_dir"); awant = g.f("a_want");
         }
+
+        /// <summary>The point the seeker stares at, or null for a round without one.</summary>
+        public Vec3? stare_at(int i) => stare[i] != 0
+            ? new Vec3(mem[i * 3], mem[i * 3 + 1], mem[i * 3 + 2]) : null;
 
         /// <summary>The velocity the stare point walks at, row `i`.</summary>
         public Vec3 tvel_at(int i) => new(tvel[i * 3], tvel[i * 3 + 1], tvel[i * 3 + 2]);

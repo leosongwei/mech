@@ -161,6 +161,8 @@ public static class DatalinkCheck
              rocket_link && rocket_bit && !rocket_away, ref bad);
         Guidance(ref bad);
         Fire(ref bad);
+        RoundReport(ref bad);
+        Volley(ref bad);
 
         e.validate();
         return bad == 0 ? 0 : 1;
@@ -264,6 +266,155 @@ public static class DatalinkCheck
         Line("link-pick", $"contact live {blind.src}, gun-only crew: acquired"
                           + $" {blind.acquired}, gun {blind.arm}",
              blind.src == VisibilitySource.Datalink && !blind.acquired && !blind.arm, ref bad);
+    }
+
+    /// <summary>A volley at two hulls standing together, fired from behind a screen that
+    /// blocks the shooter's own sight: each round must keep the hull its launcher named.
+    ///
+    /// The launcher sees neither hull - the screen is across its line and the picture is
+    /// the side's (one observer behind the pair) - so the round's own optics are its only
+    /// source at first.  A round that drops the id the moment its own line is cut walks a
+    /// memory and then takes whichever hull it happens to see first, and two rounds
+    /// fired together all take the same one.  What is measured is the hull each round is
+    /// locked on when the flight ends.
+    /// </summary>
+    private static void Volley(ref int bad)
+    {
+        var world = new World(7, "range");
+        world.systems.Remove(Modes.Range.Targets.run);
+        world.systems.Remove(Modes.Range.Interceptor.run);
+        var e = world.ecs;
+        Clean(world);
+        var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
+        var wd = Defs.WEAPONS[Defs.WID_TOPATTACK];
+        int shooter = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+                                       weapons: new[] { Defs.WID_TOPATTACK, Defs.WID_TOPATTACK },
+                                       crew: false);
+        // two hulls 40 m apart, and a screen the shooter cannot see past
+        int hullA = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 900f, sz,
+                                     weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        int hullB = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 900f, sz + 40f,
+                                     weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        // ...and one red observer beside them keeping both contacts current
+        int observer = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx + 1200f,
+                                        sz + 20f, weapons: new[] { Defs.WID_NONE, Defs.WID_NONE },
+                                        crew: false);
+        var eye0 = Weapons.aim_of(world, shooter).Item1;
+        var at = e.fv("pos").get3(hullA);
+        int puff = e.create(Components.PUFF_COMPS);
+        e.fv("pos").set3(puff, new Vec3(eye0.x + 400f,
+                                        (eye0.y + at.y) * 0.5f, sz));
+        e.fv("smoke_r").set3(puff, Defs.SMOKE_FLAT[0], Defs.SMOKE_FLAT[0], Defs.SMOKE_FLAT[0]);
+        e.fv("smoke_s")[puff] = 1f;
+        // the observer is static and the pair is 40 m wide inside its 80-degree cone, so
+        // one laying is enough for the whole row
+        Aim(world, observer, hullA);
+        for (int t = 0; t < 3; t++)
+        {
+            e.fv("smoke_t")[puff] = Defs.SMOKE_LIFE;
+            world.update(DT);
+        }
+        // two rounds, each told its own hull, seeded the way `Weapons.fire` seeds them
+        var rounds = new int[2];
+        int[] tell = { hullA, hullB };
+        for (int k = 0; k < 2; k++)
+        {
+            Aim(world, shooter, tell[k]);
+            var had = new HashSet<int>(world.projectiles());
+            Weapons.fire(world, shooter, k, Defs.WID_TOPATTACK, wd, tell[k]);
+            e.iv("mag").set(shooter, k, wd.mag);
+            rounds[k] = -1;
+            foreach (int id in world.projectiles())
+                if (e.uv("proj_wid")[id] == Defs.WID_TOPATTACK && !had.Contains(id)) { rounds[k] = id; break; }
+        }
+        var lock_on = new int[2];
+        lock_on[0] = lock_on[1] = -1;
+        for (int t = 0; t < (int)(40f / DT); t++)
+        {
+            e.fv("smoke_t")[puff] = Defs.SMOKE_LIFE;
+            world.update(DT);
+            for (int k = 0; k < 2; k++)
+            {
+                if (rounds[k] < 0 || !e.is_alive(rounds[k])) continue;
+                int tgt = e.iv("target")[rounds[k]];
+                if (tgt >= 0) lock_on[k] = tgt;
+            }
+            if (rounds[0] >= 0 && rounds[1] >= 0 && !e.is_alive(rounds[0])
+                && !e.is_alive(rounds[1])) break;
+        }
+        Line("link-volley", $"two hulls 40 m apart: round A on {lock_on[0]}, round B on"
+                            + $" {lock_on[1]} (A={hullA}, B={hullB})",
+             lock_on[0] == hullA && lock_on[1] == hullB, ref bad);
+        e.validate();
+    }
+
+    /// <summary>What a guided round's own eye is worth to the side: a hull nobody can
+    /// see (a screen across the crew's only line, no vehicle observer at all) is a
+    /// contact while a red round is staring at it, and stops being one when the round
+    /// dies - the outbound half of the shared picture (`Datalink.report`).  The crew in
+    /// the same world carries the top attack and takes the contact it never saw.</summary>
+    private static void RoundReport(ref int bad)
+    {
+        var world = new World(7, "range");
+        world.systems.Remove(Modes.Range.Targets.run);
+        world.systems.Remove(Modes.Range.Interceptor.run);
+        var e = world.ecs;
+        Clean(world);
+        var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
+        int crew = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+                                    weapons: new[] { Defs.WID_MG127, Defs.WID_TOPATTACK },
+                                    extra: new[] { AiTags.ENGAGE }, crew: true);
+        Check.aim_east(world, crew);
+        int target = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 700f, sz,
+                                      weapons: new[] { Defs.WID_NONE, Defs.WID_NONE },
+                                      crew: false);
+        var tp = e.fv("pos").get3(target);
+        var body = new Vec3(tp.x, tp.y + Defs.UNIT_DEFS[Defs.ETYPE_APC].height * 0.6f, tp.z);
+        var eye = Weapons.aim_of(world, crew).Item1;
+        int puff = e.create(Components.PUFF_COMPS);
+        e.fv("pos").set3(puff, new Vec3((eye.x + body.x) * 0.5f, (eye.y + body.y) * 0.5f,
+                                        (eye.z + body.z) * 0.5f));
+        e.fv("smoke_r").set3(puff, Defs.SMOKE_FLAT[0], Defs.SMOKE_FLAT[0], Defs.SMOKE_FLAT[0]);
+        e.fv("smoke_s")[puff] = 1f;
+        // one red top attack already in the air, above the hull and looking down at it:
+        // the only eye on this hull in the whole world
+        int round = world.spawn_round(
+            -1, Defs.FACTION_RED, Defs.WID_TOPATTACK, Defs.PROJ_TOP,
+            new Vec3(tp.x, tp.y + 600f, tp.z), new Vec3(0f, 0f, 120f),
+            Defs.WEAPONS[Defs.WID_TOPATTACK].life, target,
+            mem: Head.deck(world, target), memVel: new Vec3(0f, 0f, 0f));
+        bool known = false, acquired = false, blind = true;
+        for (int t = 0; t < (int)(1.5f / DT); t++)
+        {
+            e.fv("smoke_t")[puff] = Defs.SMOKE_LIFE;
+            world.update(DT);
+            if (e.is_alive(target) && e.uv("etype")[target] != Defs.ETYPE_APC)
+            {
+                // the round reached the hull: the row measures the picture, not the kill
+                break;
+            }
+            if (e.is_alive(round)) known |= Datalink.known(world, Defs.FACTION_RED, target);
+            if (e.iv("target")[crew] == target) acquired = true;
+            // the crew itself has no line to the hull at any point in this row
+            if (Visibility.source(world, crew, target, body) == VisibilitySource.Direct)
+                blind = false;
+        }
+        // the fade is measured with the crew gone too: by now it has taken the contact
+        // and sent a round of its own, which is another eye on the same hull
+        e.destroy(crew);
+        foreach (int pid in world.projectiles()) e.destroy(pid);
+        for (int t = 0; t < (int)(0.5f / DT); t++)
+        {
+            e.fv("smoke_t")[puff] = Defs.SMOKE_LIFE;
+            world.update(DT);
+        }
+        // the sighting is "current", not permanent: two ticks after the last look the
+        // contact is gone again
+        bool faded = !Datalink.known(world, Defs.FACTION_RED, target);
+        Line("link-round", $"round's eye: contact {known}, faded {faded}, crew blind"
+                           + $" {blind}, acquired {acquired}",
+             known && faded && blind && acquired, ref bad);
+        e.validate();
     }
 
     /// <summary>A red crew on a hostile APC 700 m east with `wid` on one arm and `other`

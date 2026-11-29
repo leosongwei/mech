@@ -113,6 +113,18 @@ public sealed class World
     public Systems.AI.SuppressScratch? suppress;
     // guided rounds directly observed by each faction's vehicles this tick
     public readonly HashSet<int>[] linked_missiles = { new(), new() };
+    // this tick's "who is out there", by entity id (`Systems/Sight/Scan.cs`): the
+    // faction of every hull that may be fought (-1 for anything else), its type, and
+    // whether an IR seeker can lock it.  Rebuilt on the first sight question of the
+    // tick and shared by every head that asks - crew and round alike
+    public sbyte[] scan_fac = Array.Empty<sbyte>();
+    public byte[] scan_etype = Array.Empty<byte>();
+    public byte[] scan_lock = Array.Empty<byte>();
+    public int scan_tick = -1;
+    // guided rounds' own sightings, by (faction, hull): the outbound half of the shared
+    // picture (`Systems/Datalink.cs::report`).  A round renews its entry every tick it
+    // holds the hull, so an entry ages out by itself when the look stops
+    public readonly Dictionary<(int faction, int target), float> munition_sight = new();
     public int[] lane_routes = Array.Empty<int>();
     public List<List<(float x, float z)>> lanes;
     public List<List<(float x, float z)>> lanes_rev;
@@ -230,6 +242,12 @@ public sealed class World
             Systems.Flights.Arm.run,
             // a bullet is a parabola and integrates itself
             Systems.Flights.Ballistic.run,
+            // what each round is looking at, settled before anything flies at it: the
+            // search or the stare, the head turned to it at its own rate, and the lock
+            // read off the aperture that came out.  The crew's half of the same three
+            // systems ran in the AI block, before the crews aimed (`Systems/Sight/`)
+            Systems.Flights.SeekerStare.run, Systems.Flights.LoiterSearch.run,
+            Systems.Slew.round, Systems.Seeker.run,
             // what a guided round wants this tick, in the wing's units: no demand
             // for an unguided rocket, which is why it has no pass here.  The loiter
             // round is the one that also searches: its law takes the lock it flies at
@@ -316,6 +334,7 @@ public sealed class World
             if (arms) comps.Add("mech_ai");
             else if (d.tags.Contains("person")) comps.Add("foot_ai");
             comps.AddRange(Components.CREW_FCS_COMPS);
+            comps.AddRange(Components.OPTIC_COMPS);
             // a warning receiver is an instrument on a machine's roof: a man has none,
             // so his crew carries no wheel for a near miss, a laser or a sighting
             // (`Systems/AI/Support/Wheel.cs`, `Components.ALARM_COMPS`)
@@ -337,12 +356,24 @@ public sealed class World
         // swing its hull round to nothing on its first tick
         e.fv("sight_yaw")[eid] = yaw;
         e.fv("sight_pitch")[eid] = 0f;
-        // a crew's aperture starts looking the way the machine faces, so its first
-        // search sector is one turn away and not a swing out of nowhere
+        // a crew's sight head starts looking level, the way the machine faces, so its
+        // first search sector is one turn away and not a swing out of nowhere.  Its
+        // three numbers are the platform's: the window a designator can hold a line in,
+        // the type's own sight, and the one rate no platform branches on
+        // (`Systems/Sight/`).
         if (crew)
         {
-            e.fv("gaze_yaw")[eid] = yaw;
-            e.fv("gaze_cmd")[eid] = yaw;
+            e.fv("gaze").set(eid, 0, yaw);
+            e.fv("gaze").set(eid, 1, 0f);
+            e.fv("gaze_cmd").set(eid, 0, yaw);
+            e.fv("gaze_cmd").set(eid, 1, 0f);
+            e.fv("gaze_rate").set(eid, 0, Systems.Slew.RATE);
+            e.fv("gaze_rate").set(eid, 1, Systems.Slew.RATE);
+            e.fv("gaze_fov")[eid] = Defs.BEAM_CONE;
+            e.fv("gaze_reach")[eid] = d.sight;
+            e.fv("gaze_resolve")[eid] = 0f;
+            var eye = Systems.Head.eye_of(new Vec3(x, h, z), etype, yaw, d.height);
+            e.fv("gaze_eye").set3(eid, eye);
         }
         e.uv("etype")[eid] = (byte)etype;
         e.uv("faction")[eid] = (byte)faction;
@@ -426,7 +457,11 @@ public sealed class World
         bool pooled = Defs.is_interceptable(wid);
         var comps = new List<string>(pooled ? Components.MISSILE_COMPS
                                             : Components.PROJ_COMPS);
-        if (Defs.has_seeker(wd)) comps.AddRange(Components.SEEKER_COMPS);
+        if (Defs.has_seeker(wd))
+        {
+            comps.AddRange(Components.SEEKER_COMPS);
+            comps.AddRange(Components.OPTIC_COMPS);
+        }
         // a round that flies on a wing carries the airframe's own state
         if (Array.IndexOf(Defs.AIRFRAME_KINDS, wd.kind) >= 0)
             comps.AddRange(Components.AIRFRAME_EXTRA);
@@ -459,6 +494,27 @@ public sealed class World
         e.fv("proj_trav")[pid] = 0f;
         e.iv("target")[pid] = target;
         if (e.has(pid, "beam_ch")) e.uv("beam_ch")[pid] = (byte)Math.Max(0, beam);
+        // a seeker's head: its nose, the cone its own optics work in, and the reach of
+        // the shot that carried it.  A loitering munition resolves a hull by the
+        // fraction of its view it fills; a top attack only has to have one in front of
+        // it, and its reach is the shot's own lock range
+        if (e.has(pid, "gaze"))
+        {
+            bool drone = wd.kind == "drone";
+            float fov = drone ? Defs.DRONE_HALF_FOV : Defs.SEEKER_CONE;
+            float rate = drone ? Defs.DRONE_GAZE_RATE : Defs.SEEKER_GAZE_RATE;
+            e.fv("gaze").set(pid, 0, 0f);
+            e.fv("gaze").set(pid, 1, 0f);
+            e.fv("gaze_cmd").set(pid, 0, 0f);
+            e.fv("gaze_cmd").set(pid, 1, 0f);
+            e.fv("gaze_rate").set(pid, 0, rate);
+            e.fv("gaze_rate").set(pid, 1, rate);
+            e.fv("gaze_fov")[pid] = fov;
+            e.fv("gaze_reach")[pid] = drone ? Defs.DRONE_REACH
+                                            : Defs.lock_range(wd);
+            e.fv("gaze_resolve")[pid] = drone ? Defs.DRONE_SIGHT_AREA : 0f;
+            e.fv("gaze_eye").set3(pid, pos);
+        }
         if (orbit is not null) e.fv("orbit").set3(pid, orbit.Value);
         if (pooled)
         {
@@ -476,7 +532,7 @@ public sealed class World
             // on the hull itself
             if (Defs.has_seeker(wd) && target >= 0 && e.is_alive(target))
             {
-                e.fv("tgt_mem").set3(pid, mem ?? Seeker.roof(this, target));
+                e.fv("tgt_mem").set3(pid, mem ?? Systems.Head.deck(this, target));
                 e.fv("tgt_vel").set3(pid, memVel ?? e.fv("vel").get3(target));
             }
         }

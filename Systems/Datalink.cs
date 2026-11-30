@@ -1,28 +1,43 @@
-using Mech.Server.Systems;
-
 namespace Mech.Server.Systems;
 
-/// <summary>The shared optical picture: vehicles report hostile armour and guided rounds
-/// inside a 4 km, 80-degree forward cone.  One current bit and one last-seen tick are kept
-/// per faction; Datalink is the only writer and consumers use `Visibility`.</summary>
+/// <summary>The shared optical picture, as two tables (`Core/Link.cs`): vehicles report
+/// hostile armour and guided rounds inside a 4 km, 80-degree forward cone, guided rounds
+/// report the hull they hold, and every reader asks the table.
+///
+/// Three kinds of row, one lifetime:
+///
+///   * **a hull a vehicle is looking at** - written here, every tick it stays in the cone
+///     and in sight.  The observer's own radar strength and its bearing rule are what
+///     decide, so the side's picture of a round is never better than the best machine in
+///     it;
+///   * **a hull a guided round is holding** - written from `Systems/Seeker.cs` as the
+///     round refreshes its stare point (`report`).  Traffic out only: a round never reads
+///     the table to find something;
+///   * **a round in the air** - written here from the vehicles' receivers and wiped at
+///     the top of the next tick, because a placement is a statement about *now*.
+///
+/// A row is dropped `LIFE` ticks after its last report, so a report that stops being
+/// renewed (the round lost its lock, the observer turned away) fades on its own.  Hull
+/// rows keep their last place and velocity: what the side knows is where the contact
+/// *was*, and that is what a munition is sent to or sent at.
+///
+/// `Datalink` is the only writer of the tables except the round reports above, and every
+/// consumer asks through `known` / `missile_known` or through `Visibility.source`.</summary>
 public static class Datalink
 {
     public const float RANGE = 4000f;
     public const float CONE = Defs.BEAM_CONE;
+    /// <summary>How many ticks a row survives without a report: one report plus the lag
+    /// of a stage that writes it after the AI block has read the picture, and the slack
+    /// of a receiver whose look is intermittent.</summary>
+    public const int LIFE = 4;
+
+    public static LinkTable table(World world, int faction) => world.links[faction];
 
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        var seen = e.query("link_seen");
-        for (int k = 0; k < seen.Length; k++)
-        {
-            int id = seen[k];
-            e.uv("link_seen").set(id, 0, 0);
-            e.uv("link_seen").set(id, 1, 0);
-        }
-        world.linked_missiles[Defs.FACTION_RED].Clear();
-        world.linked_missiles[Defs.FACTION_BLUE].Clear();
-        prune(world);
+        foreach (var side in world.links) prune(world, side);
 
         int[] ids = Array.Empty<int>();
         float[] points = Array.Empty<float>();
@@ -31,15 +46,12 @@ public static class Datalink
         var targetSet = new HashSet<int>(targets);
         var pos = e.fv("pos");
         var faction = e.uv("faction");
-        var link = e.uv("link_seen");
-        var last = e.iv("link_seen_tick");
         foreach (int observer in observers)
         {
             if (!e.is_alive(observer)) continue;
             int mine = faction[observer];
-            float yaw = e.has(observer, "gaze") ? e.fv("gaze").get(observer, 0)
-                          : e.has(observer, "vehicle") ? e.fv("turret_yaw")[observer]
-                                                       : e.fv("sight_yaw")[observer];
+            var link = world.links[mine];
+            float yaw = _yaw(e, observer);
             var (eye, _, _) = Weapons.aim_of(world, observer);
             var (ci, cj) = world.grid.cell_of(eye.x, eye.z);
             int n = world.grid.box_into(ci, cj, (int)(RANGE * world.grid.inv) + 1,
@@ -48,7 +60,9 @@ public static class Datalink
             {
                 int target = ids[k];
                 if (target == observer || !targetSet.Contains(target) || faction[target] == mine
-                    || !e.is_alive(target) || link.get(target, mine) != 0) continue;
+                    || !e.is_alive(target)) continue;
+                var row = link.get(target);
+                if (row is not null && row.eye == world.tick) continue;
                 var p = new Vec3(points[k * 3], points[k * 3 + 1], points[k * 3 + 2]);
                 float dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z;
                 if (dx * dx + dy * dy + dz * dz > RANGE * RANGE) continue;
@@ -56,8 +70,8 @@ public static class Datalink
                 var td = Defs.UNIT_DEFS[e.uv("etype")[target]];
                 var at = new Vec3(p.x, p.y + td.height * 0.5f, p.z);
                 if (!Sight.clear(world, eye, at)) continue;
-                link.set(target, mine, 1);
-                last.set(target, mine, world.tick);
+                link.write(target, faction[target], _kind(e, target), p,
+                           e.fv("vel").get3(target), world.tick, eye: true);
             }
         }
 
@@ -66,9 +80,8 @@ public static class Datalink
         {
             if (!e.is_alive(observer)) continue;
             int mine = faction[observer];
-            float yaw = e.has(observer, "gaze") ? e.fv("gaze").get(observer, 0)
-                          : e.has(observer, "vehicle") ? e.fv("turret_yaw")[observer]
-                                                       : e.fv("sight_yaw")[observer];
+            var link = world.links[mine];
+            float yaw = _yaw(e, observer);
             var (eye, _, _) = Weapons.aim_of(world, observer);
             // the observer's own receiver: what its radar can *place* is what the
             // rest of the side gets to place, so the side's picture of a round is
@@ -85,16 +98,30 @@ public static class Datalink
                 // tracer that is gone before a report could be passed on
                 if (kind != Defs.PROJ_ROCKET && kind != Defs.PROJ_SACLOS
                     && kind != Defs.PROJ_TOP && kind != Defs.PROJ_DRONE) continue;
-                if (world.linked_missiles[mine].Contains(pid)) continue;
+                if (link.has(pid)) continue;
                 var p = pos.get3(pid);
                 float dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z;
                 if (dx * dx + dy * dy + dz * dz > RANGE * RANGE) continue;
                 if (!in_cone(yaw, dx, dz)) continue;
                 if (!Sight.clear(world, eye, p)) continue;
-                if (_placed(e, ovel, strength, eye, p, pid)) world.linked_missiles[mine].Add(pid);
+                if (_placed(e, ovel, strength, eye, p, pid))
+                    link.write(pid, faction[pid], LinkKind.missile, p,
+                               e.fv("vel").get3(pid), world.tick, eye: true);
             }
         }
     }
+
+    /// <summary>The heading this observer looks along: a round's head, a wheeled hull's
+    /// turret, or a machine's own sight.</summary>
+    private static float _yaw(ECS e, int observer) =>
+        e.has(observer, "gaze") ? e.fv("gaze").get(observer, 0)
+            : e.has(observer, "vehicle") ? e.fv("turret_yaw")[observer]
+                                         : e.fv("sight_yaw")[observer];
+
+    /// <summary>A row's kind comes off the hull's own tags: a wheeled hull is a vehicle,
+    /// anything else that observes and is observed is a machine.</summary>
+    private static LinkKind _kind(ECS e, int target) =>
+        e.has(target, "vehicle") ? LinkKind.vehicle : LinkKind.mech;
 
     /// <summary>Does this observer's radar hold a solution on that round: bearing,
     /// slant range and closing speed, i.e. a position and a velocity vector.
@@ -122,47 +149,48 @@ public static class Datalink
         MathF.Abs(MathUtil.wrap_pi(MathF.Atan2(dz, dx) - yaw)) <= CONE;
 
     /// <summary>Is this hull in the faction's current picture: a vehicle's own
-    /// observation, or a guided round's sighting of the last few ticks.
-    ///
-    /// The vehicles' half is rebuilt every tick by `run`.  The rounds' half is the
-    /// outbound direction of `report`: a round that holds a hull reports it every tick,
-    /// so while it looks the entry is fresh; the moment it loses the lock the entry ages
-    /// out by itself, because nothing renews it.  One query, two sources of observation,
-    /// and a consumer does not need to know which of them saw it.</summary>
+    /// observation, or a guided round's sighting of the last few ticks.  One table, two
+    /// sources of observation, and a consumer does not need to know which of them saw
+    /// it.</summary>
     public static bool known(World world, int faction, int target) =>
-        (world.ecs.has(target, "link_seen")
-         && world.ecs.uv("link_seen").get(target, faction) != 0)
-        || sighted(world, faction, target);
+        faction >= 0 && faction < world.links.Length && world.links[faction].has(target);
 
-    /// <summary>s a guided round's sighting stays in the picture after the last tick it
-    /// was refreshed on.  `systems` write the report after the AI block has read the
-    /// picture, so the entry is one tick old by the time a crew sees it; two ticks are
-    /// one report plus that lag.</summary>
-    public const float SIGHT_LIFE = 2f / 30f * 2f;
-
-    /// <summary>A guided round is looking at this hull right now.</summary>
+    /// <summary>A guided round is looking at this hull right now: the report carries the
+    /// hull's place and velocity, so a contact nobody's optics have touched this tick
+    /// still has a track on it.  The round renews the row every tick it holds the hull,
+    /// so the row ages out by itself the moment the look stops.</summary>
     public static void report(World world, int faction, int target)
     {
-        if (target < 0) return;
-        world.munition_sight[(faction, target)] = world.time;
+        if (target < 0 || faction < 0 || faction >= world.links.Length) return;
+        var e = world.ecs;
+        if (!e.is_alive(target) || !e.has(target, "vel")) return;
+        world.links[faction].write(target, e.uv("faction")[target], _kind(e, target),
+                                   e.fv("pos").get3(target), e.fv("vel").get3(target),
+                                   world.tick, eye: false);
     }
 
-    private static bool sighted(World world, int faction, int target)
-        => world.munition_sight.TryGetValue((faction, target), out float t)
-           && world.time - t <= SIGHT_LIFE;
-
-    /// <summary>Forget the sightings that have aged out.  One pass over the table a
-    /// tick, so it holds the rounds currently looking and nothing else.</summary>
-    private static void prune(World world)
+    /// <summary>Forget the rows nothing witnesses any more, and every round: a missile
+    /// row is a placement about *now* and is written again by this tick's receivers.
+    ///
+    /// A hull row lives while one of its two witnesses does - a vehicle looking at it
+    /// this tick, or a round reporting it within `LIFE`.</summary>
+    private static void prune(World world, LinkTable link)
     {
-        if (world.munition_sight.Count == 0) return;
-        var dead = new List<(int, int)>();
-        foreach (var (key, t) in world.munition_sight)
-            if (world.time - t > SIGHT_LIFE) dead.Add(key);
-        foreach (var key in dead) world.munition_sight.Remove(key);
+        if (link.rows.Count == 0) return;
+        var e = world.ecs;
+        _dead.Clear();
+        foreach (var (eid, row) in link.rows)
+        {
+            if (row.kind == LinkKind.missile || !e.is_alive(eid)
+                || (row.eye < world.tick
+                    && (row.look < 0 || world.tick - row.look > LIFE))) _dead.Add(eid);
+        }
+        foreach (int eid in _dead) link.forget(eid);
     }
+
+    private static readonly List<int> _dead = new();
 
     public static bool missile_known(World world, int faction, int projectile) =>
-        faction >= 0 && faction < world.linked_missiles.Length
-        && world.linked_missiles[faction].Contains(projectile);
+        faction >= 0 && faction < world.links.Length
+        && world.links[faction].get(projectile) is { kind: LinkKind.missile };
 }

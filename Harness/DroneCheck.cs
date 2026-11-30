@@ -36,6 +36,8 @@ public static class DroneCheck
         _transit();
         Console.WriteLine("\n== the circle, five minutes of it ==");
         _loiter();
+        Console.WriteLine("\n== the swarm: eight told to circle one point ==");
+        _swarm();
         Console.WriteLine("\n== the dive ==");
         _dive();
         Console.WriteLine("\n== the crossing hull: what the cruise costs ==");
@@ -174,6 +176,98 @@ public static class DroneCheck
         int n = agl.Count - settled;
         _report_band("loiter", agl.GetRange(settled, n),
                      Min(speeds, settled), Max(speeds, settled));
+    }
+
+
+    /// <summary>Where the side puts the rounds that have nothing to do: `Systems/Spacing.cs`
+    /// on its own, with no flight in the loop.
+    ///
+    /// The question is the algorithm's, not the airframe's: given the centres the rounds
+    /// are told to hold and the centres they hold now, does the answer spread them, and
+    /// does adding a round disturb the ones already there?  So the row spawns the rounds,
+    /// never calls `world.update`, and calls the system directly - the centres move, the
+    /// rounds do not, and what is measured is the centres.
+    ///
+    /// Three answers: eight rounds told one point must end up `SPACE` apart and still
+    /// around that point; a ninth must make a hole rather than a new formation; and two
+    /// flights told points 300 m apart must push each other out, because the spacing is
+    /// the flight's and not one launcher's.
+    /// </summary>
+    private static void _swarm()
+    {
+        var world = _range();
+        var tell = new Vec3(2000f, 0f, 2000f);
+        var ids = new List<int>();
+        for (int k = 0; k < 8; k++) ids.Add(_spawn(world, tell.x, tell.z, tell));
+        _settle(world);
+        var before = _centres(world, ids);
+        float mean = 0f;
+        foreach (var c in before.Values) mean += MathUtil.dist2d(c.x, c.z, tell.x, tell.z);
+        mean /= Math.Max(1, before.Count);
+        // a ninth round arrives over the same town, 300 m off the middle of the flight
+        ids.Add(_spawn(world, tell.x + 300f, tell.z, tell));
+        _settle(world);
+        var after = _centres(world, ids);
+        Console.WriteLine($"8 rounds told one point: nearest centres {_gap(before),4:0} m apart "
+                          + $"(want {Spacing.SPACE:0} m), {mean,4:0} m from the told point");
+        Console.WriteLine($"a 9th joins: the eight already there moved {_moved(before, after),4:0} m, "
+                          + $"nearest centres now {_gap(after):0} m");
+
+        // two flights told points 300 m apart: one spacing for the side, not one per launcher
+        var world2 = _range();
+        var near = new Vec3(2000f, 0f, 2000f);
+        var apart = new Vec3(near.x + 300f, 0f, near.z);
+        var two = new List<int>();
+        for (int k = 0; k < 4; k++) two.Add(_spawn(world2, near.x, near.z, near));
+        for (int k = 0; k < 4; k++) two.Add(_spawn(world2, apart.x, apart.z, apart));
+        _settle(world2);
+        Console.WriteLine($"two flights 300 m apart: nearest centres "
+                          + $"{_gap(_centres(world2, two)):0} m");
+    }
+
+    /// <summary>Let the centres come to rest: the system, called at the tick's own rate
+    /// until the slew limit has had time to spend them all.</summary>
+    private static void _settle(World world)
+    {
+        for (int t = 0; t < 900; t++) Spacing.run(world, DT);
+    }
+
+    private static int _spawn(World world, float x, float z, Vec3 tell)
+    {
+        var p = new Vec3(x, world.terrain.height_at(x, z) + Defs.DRONE_AGL, z);
+        return world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
+                                 new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life, -1,
+                                 orbit: tell);
+    }
+
+    private static Dictionary<int, Vec3> _centres(World world, List<int> ids)
+    {
+        var e = world.ecs;
+        var outv = new Dictionary<int, Vec3>();
+        foreach (int pid in ids)
+            if (e.is_alive(pid)) outv[pid] = e.fv("orbit_act").get3(pid);
+        return outv;
+    }
+
+    /// <summary>How far the rounds that were there before have moved since.</summary>
+    private static float _moved(Dictionary<int, Vec3> before, Dictionary<int, Vec3> after)
+    {
+        float moved = 0f;
+        foreach (var (pid, p) in before)
+            if (after.TryGetValue(pid, out var q)) moved = MathF.Max(moved, MathUtil.dist(p, q));
+        return moved;
+    }
+
+    /// <summary>The closest two centres in the flight, in metres.</summary>
+    private static float _gap(Dictionary<int, Vec3> centres)
+    {
+        float gap = float.MaxValue;
+        var list = new List<Vec3>(centres.Values);
+        for (int i = 0; i < list.Count; i++)
+            for (int j = i + 1; j < list.Count; j++)
+                gap = MathF.Min(gap, MathUtil.dist2d(list[i].x, list[i].z,
+                                                     list[j].x, list[j].z));
+        return gap == float.MaxValue ? 0f : gap;
     }
 
     /// <summary>The dive: a hull under the nose, a lock already carried, and what the

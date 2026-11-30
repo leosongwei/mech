@@ -29,15 +29,20 @@ public static class DatalinkCheck
         world.update(DT);
         bool independent = Datalink.known(world, Defs.FACTION_RED, target)
                             && !Datalink.known(world, Defs.FACTION_BLUE, target);
-        bool vehicles_only = e.has(observer, "link_seen") && e.has(target, "link_seen")
-                             && !e.has(foot, "link_seen");
-        bool stamped = e.iv("link_seen_tick").get(target, Defs.FACTION_RED) == world.tick;
+        var red = Datalink.table(world, Defs.FACTION_RED);
+        var row0 = red.get(target);
+        // a row is a report: who, where, how fast and what kind of thing, not just a bit
+        bool vehicles_only = row0 is not null && !red.has(foot) && !red.has(observer)
+                             && !Datalink.table(world, Defs.FACTION_BLUE).has(target);
+        bool stamped = row0 is { seen: var seen } && seen == world.tick;
+        bool carries = row0 is { kind: LinkKind.vehicle };
         Line("observe", $"red {Datalink.known(world, Defs.FACTION_RED, target)}, "
                          + $"blue {Datalink.known(world, Defs.FACTION_BLUE, target)}, "
-                         + $"infantry component {e.has(foot, "link_seen")}",
-             independent && vehicles_only && stamped, ref bad);
+                         + $"infantry row {red.has(foot)}, kind {row0?.kind.ToString() ?? "none"}",
+             independent && vehicles_only && stamped && carries, ref bad);
 
         e.fv("sight_yaw")[observer] = MathF.PI;
+        // a vehicle's look is exact: the tick nobody is looking, the contact is gone
         world.update(DT);
         bool outside = !Datalink.known(world, Defs.FACTION_RED, target);
         Aim(world, observer, target);
@@ -69,11 +74,11 @@ public static class DatalinkCheck
         bool union = Sight.why(world, eye, body) == "smoke"
                      && Datalink.known(world, Defs.FACTION_RED, target);
         e.destroy(second);
+        int last = Datalink.table(world, Defs.FACTION_RED).get(target)?.eye ?? -1;
         world.update(DT);
-        int last = e.iv("link_seen_tick").get(target, Defs.FACTION_RED);
         bool lost = !Datalink.known(world, Defs.FACTION_RED, target) && last < world.tick;
-        Line("union-loss", $"second observer kept contact {union}; all lost {lost}; last tick {last}",
-             union && lost, ref bad);
+        Line("union-loss", $"second observer kept contact {union}; all lost {lost};"
+                          + $" last look {last}", union && lost, ref bad);
 
         var view = new Netcode.SnapshotView { faction = Defs.FACTION_RED, x = tp.x, z = tp.z };
         byte[] hidden = Netcode.snapshot_bytes(world, view);
@@ -163,6 +168,7 @@ public static class DatalinkCheck
         Fire(ref bad);
         RoundReport(ref bad);
         Volley(ref bad);
+        Assign(ref bad);
 
         e.validate();
         return bad == 0 ? 0 : 1;
@@ -415,6 +421,72 @@ public static class DatalinkCheck
                            + $" {blind}, acquired {acquired}",
              known && faded && blind && acquired, ref bad);
         e.validate();
+    }
+
+    /// <summary>Who gets sent after what: the side's assignment, over the table.
+    ///
+    /// Five loitering munitions and two hulls on the picture.  Two of the rounds sit on
+    /// one hull's head, one on the other's, one closer to the second than the first is,
+    /// and one is 6 km out - past `Targeting.REACH`.  What the row checks is the whole
+    /// rule: no contact takes more than two (`PER_TARGET`), the two nearest rounds go to
+    /// the hull they are nearest to, a contact that still has room takes the round that
+    /// is left, and a round nothing is within reach of stays free to search.
+    /// </summary>
+    private static void Assign(ref int bad)
+    {
+        var world = new World(7, "range");
+        world.systems.Remove(Modes.Range.Targets.run);
+        world.systems.Remove(Modes.Range.Interceptor.run);
+        var e = world.ecs;
+        Clean(world);
+        var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
+        int observer = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+                                        weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        int hullA = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 800f, sz,
+                                     weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        int hullB = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 900f, sz + 300f,
+                                     weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        Aim(world, observer, hullA);
+        // 400 m and 500 m from A, 1200 m from A and 1300 m from B, 300 m from B, and one
+        // round out past every reach
+        int[] rounds =
+        {
+            _drone(world, sx + 400f, sz, hullA),
+            _drone(world, sx + 300f, sz + 20f, hullA),
+            _drone(world, sx - 400f, sz, hullA),
+            _drone(world, sx + 600f, sz + 300f, hullB),
+            _drone(world, sx + 6000f, sz, hullA),
+        };
+        for (int t = 0; t < 2; t++) world.update(DT);
+        var link = Datalink.table(world, Defs.FACTION_RED);
+        var onA = link.get(hullA)?.drones ?? new List<int>();
+        var onB = link.get(hullB)?.drones ?? new List<int>();
+        bool cap = onA.Count <= Targeting.PER_TARGET && onB.Count <= Targeting.PER_TARGET;
+        bool nearest = onA.Count == 2 && onA.Contains(rounds[0]) && onA.Contains(rounds[1]);
+        bool rest = onB.Count == 2 && onB.Contains(rounds[3]) && onB.Contains(rounds[2]);
+        bool far_free = e.iv("target")[rounds[4]] < 0 && !onA.Contains(rounds[4])
+                        && !onB.Contains(rounds[4]);
+        bool pointed = onA.TrueForAll(pid => e.iv("target")[pid] == hullA)
+                       && onB.TrueForAll(pid => e.iv("target")[pid] == hullB);
+        Line("link-assign", $"A gets [{string.Join(",", onA)}], B gets [{string.Join(",", onB)}]"
+                            + $" (A={hullA}, B={hullB}, rounds"
+                            + $" [{string.Join(",", rounds)}])"
+                            + $", far round free {far_free}",
+             cap && nearest && rest && far_free && pointed, ref bad);
+        e.validate();
+    }
+
+    /// <summary>A loitering munition in the air with nothing to do: where `Targeting`
+    /// finds it is its place, and `orbit` is the ground it circles meanwhile.</summary>
+    private static int _drone(World world, float x, float z, int no_one)
+    {
+        var e = world.ecs;
+        var p = new Vec3(x, world.terrain.height_at(x, z) + Defs.DRONE_AGL, z);
+        var o = e.fv("pos").get3(no_one);
+        return world.spawn_round(-1, Defs.FACTION_RED, Defs.WID_LOITER, Defs.PROJ_DRONE,
+                                 p, new Vec3(Defs.DRONE_CRUISE, 0f, 0f),
+                                 Defs.WEAPONS[Defs.WID_LOITER].life, -1,
+                                 orbit: new Vec3(o.x, 0f, o.z));
     }
 
     /// <summary>A red crew on a hostile APC 700 m east with `wid` on one arm and `other`

@@ -26,8 +26,8 @@
 [damage.md](damage.md)；锁定与通道在 [../systems/seekers.md](../systems/seekers.md)。
 
 MECH 与 APC 带 `datalink`，包括玩家、AI 与脚本傀儡；它们在 4 km、前方 ±40° 锥内进行
-光学观察。步兵不带这个标签，不观察也不上报。观察对象、并集与当 tick 失效规则只在
-[../systems/sight.md](../systems/sight.md) §1.7 定义。
+光学观察。步兵不带这个标签，不观察也不上报。观察对象、表里有什么、活多久只在
+[../systems/datalink.md](../systems/datalink.md) 定义。
 
 每个单位有两个防御值：**DP 抗穿**（对抗弹药的 AP/AD）与 **DE 抗爆**（对抗 ED）。
 除机甲外都只有一个血量池，`hp <= 0` 就是死；机甲的机体与左右臂各有一个池。
@@ -221,6 +221,6 @@ AI 机组没有钱、不会去换装，所以出生时**按概率抽一套配置
 * 价格、赏金结算、换装工时：[economy.md](economy.md)
 * 兵种怎么开动、怎么爬坡：[../systems/movement.md](../systems/movement.md)
 * 机组怎么找人、怎么开火、怎么拦弹：[../systems/ai.md](../systems/ai.md)
-* 车辆光学观察与数据链：[../systems/sight.md](../systems/sight.md) §1.7
+* 车辆光学观察与数据链：[../systems/datalink.md](../systems/datalink.md)
 * 告警盘的判据与实测：[../systems/rwr.md](../systems/rwr.md)
 * 出生、重生与城镇归属：[spawn.md](spawn.md)、[../modes/battle.md](../modes/battle.md)

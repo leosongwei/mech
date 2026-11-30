@@ -8,8 +8,8 @@ using Microsoft.Extensions.Logging;
 // is the motor: how far open it is.  Everything else in the flight block is the
 // airframe the other three winged rounds already fly - airflow, angle of attack,
 // lift, drag, gravity and the one integration - and none of it changes for this
-// kind: what a munition is, is the columns it owns (`orbit`) and the tag it carries
-// (`drone`).
+// kind: what a munition is, is the columns it owns (`orbit`, `orbit_act`) and the tag
+// it carries (`drone`).
 //
 // The law has no phase variable.  Four behaviours are read off the state every tick:
 //
@@ -18,8 +18,10 @@ using Microsoft.Extensions.Logging;
 //                  heading on a triangle wave of the round's own age, so the ground
 //                  it sweeps keeps up with the ground it has covered
 //                  (`docs/plans/drone.md` §3.3) and the phase is one number.
-//   * no lock      fly to `orbit`, or round it once inside `DRONE_ORBIT_R`: the
-//                  distance to that point is the whole criterion, not a stored mode.
+//   * no lock      fly to the point it circles - `orbit_act`, the point it was told
+//                  pushed aside by its neighbours (`Systems/Spacing.cs`) - or round it
+//                  once inside `DRONE_ORBIT_R`: the distance to that point is the whole
+//                  criterion, not a stored mode.
 //   * lock, far    pure pursuit of the point the seeker believes in, holding the
 //                  height band.
 //   * lock, close  true proportional navigation inside `pn_r`, three-quarters of a
@@ -46,21 +48,21 @@ public static partial class Flights
     private const float U_TRIM = 0.66f;   // throttle that holds the cruise
     private const float K_U = 0.15f;      // throttle per m/s of speed deficit
 
-    /// <summary>A loitering round's columns: the round's own, plus the point it
-    /// circles, the hull the seeker has taken, and the demand the law writes.
+    /// <summary>A loitering round's columns: the round's own, plus the point it circles
+    /// (told and actual), the hull the seeker has taken, and the demand the law writes.
     /// `OnDrone` is the query, so the other four kinds pay nothing for this
     /// stage.</summary>
     public sealed class DroneColumns : RoundColumns
     {
-        public float[] orbit = null!;
+        public float[] orbit = null!, act = null!;
         public int[] tgt = null!;
         public float[] mem = null!;
         public byte[] stare = null!;
         public float[] adir = null!, awant = null!, tvel = null!;
 
         private static readonly string[] drone_names =
-            Components.Cat(names, "orbit", "target", "tgt_mem", "tgt_vel", "stare_ok",
-                           "a_dir", "a_want");
+            Components.Cat(names, "orbit", "orbit_act", "target", "tgt_mem", "tgt_vel",
+                           "stare_ok", "a_dir", "a_want");
         public static readonly string[] OnDrone = Components.Cat(drone_names, "drone");
 
         public DroneColumns(Group g) : base(g) { }
@@ -70,13 +72,18 @@ public static partial class Flights
         protected override void bind(Group g)
         {
             base.bind(g);
-            orbit = g.f("orbit");
+            orbit = g.f("orbit"); act = g.f("orbit_act");
             tgt = g.i("target"); tvel = g.f("tgt_vel");
             mem = g.f("tgt_mem"); stare = g.u8("stare_ok");
             adir = g.f("a_dir"); awant = g.f("a_want");
         }
 
+        /// <summary>The point this round was told to circle.</summary>
         public Vec3 orbit_at(int i) => new(orbit[i * 3], orbit[i * 3 + 1], orbit[i * 3 + 2]);
+
+        /// <summary>The point it really circles: `orbit` after the side's other rounds
+        /// have pushed it aside.  The guidance law reads this row, never `orbit`.</summary>
+        public Vec3 act_at(int i) => new(act[i * 3], act[i * 3 + 1], act[i * 3 + 2]);
 
         /// <summary>The velocity the stare point walks at, row `i`.</summary>
         public Vec3 tvel_at(int i) => new(tvel[i * 3], tvel[i * 3 + 1], tvel[i * 3 + 2]);
@@ -132,7 +139,7 @@ public static partial class Flights
                         else
                         {
                             want = _cruise(world, p0, vel, spot, c.tvel_at(r.index),
-                                           c.orbit_at(r.index), wd);
+                                           c.act_at(r.index), wd);
                         }
 
                         // The wing answers a lift square to the flight path, capped by

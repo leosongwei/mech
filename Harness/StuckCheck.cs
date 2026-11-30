@@ -30,6 +30,14 @@
 // to drive.  A fault is one of those for `STUCK_S` without a break; the accumulated
 // clock is printed at the end, so a field that is merely resting reads differently
 // from one that keeps jamming.
+//
+// Net travel has a second failure that this one cannot see: a hull that never stops
+// moving and never leaves.  A mech aimed across a town block drives, is refused,
+// backs off, is fanned sideways and tries again - 2 m at a time, in a circle 40 m
+// wide - and its still clock never fills.  So `confined` counts hulls that stayed
+// inside `CONFINE_R` for `CONFINE_S` while ordered.  Measured before the way points
+// carried their own acceptance radius: nine such mechs across four seeds, all of
+// them at the same corner town, 127-363 s apiece.
 
 using Mech.Server.Systems;
 using Mech.Server.Systems.AI;
@@ -51,6 +59,12 @@ public static class StuckCheck
     private const float STILL_S = 60f;
     /// <summary>Seconds still *while ordered* before it counts as a fault.</summary>
     private const float STUCK_S = 120f;
+    /// <summary>m of ground a hull may wander over and still be counted in one
+    /// place: a hull rocking against a house covers 40-60 m of it and never leaves.
+    /// </summary>
+    private const float CONFINE_R = 120f;
+    /// <summary>Seconds inside that circle *while ordered* before it is a fault.</summary>
+    private const float CONFINE_S = 90f;
     /// <summary>Detail lines one minute may print.</summary>
     private const int SHOWN = 6;
 
@@ -62,6 +76,9 @@ public static class StuckCheck
         public float worst;               // the longest still streak while ordered, ever
         public float jam;                 // seconds ordered and still, all of it
         public float crawl, crawl_worst;  // seconds ordered and making under a tenth of it
+        public float cx, cz;              // the circle it has not left
+        public float confine;             // seconds inside it, all of it ordered
+        public float confine_worst;       // the longest such streak, ever
         public bool ordered;
         public float d;                   // metres to the point it is driving at
         public int route = -1, path = -1, path_end;
@@ -85,7 +102,7 @@ public static class StuckCheck
         Console.WriteLine($"stuck check: {minutes} min of a battle on seed {seed}, "
                           + $"{STILL_S:0} s still to read, {STUCK_S:0} s while ordered is a fault");
         int planted = Planted(world);
-        Console.WriteLine("t      crews  mech  apc  ordered  still  stuck  crawl   worst   walked");
+        Console.WriteLine("t      crews  mech  apc  ordered  still  stuck  crawl   worst  confined  walked");
 
         int ticks = (int)(minutes * 60f / DT);
         float walked = 0f;
@@ -107,6 +124,7 @@ public static class StuckCheck
                 }
                 k.crawl = k.want > 1f && k.speed < 0.1f * k.want ? k.crawl + 1f : 0f;
                 if (k.crawl > k.crawl_worst) k.crawl_worst = k.crawl;
+                if (k.confine >= CONFINE_S) faults[eid] = k;
             }
             if (t % 1800 != 1799) continue;             // the line is a minute
             track = Prune(e, track);
@@ -118,13 +136,16 @@ public static class StuckCheck
         Console.WriteLine();
         if (faults.Count == 0)
             Console.WriteLine($"no crewed hull was ever ordered somewhere and still for "
-                              + $"{STUCK_S:0} s without a break");
+                              + $"{STUCK_S:0} s, nor held inside {CONFINE_R:0} m for "
+                              + $"{CONFINE_S:0} s, without a break");
         else
-            Console.WriteLine($"{faults.Count} crewed hull(s) ordered somewhere and still for "
-                              + $"{STUCK_S:0} s or more:");
+            Console.WriteLine($"{faults.Count} crewed hull(s) that either stood still for "
+                              + $"{STUCK_S:0} s or stayed inside {CONFINE_R:0} m for "
+                              + $"{CONFINE_S:0} s, all of it under orders:");
         foreach (var (eid, k) in faults)
             Console.WriteLine($"{Detail(world, eid, k)}, {Ground(world, k)}"
-                              + $"{(k.still >= STUCK_S ? "   <-- stuck" : "")}");
+                              + $"{(k.still >= STUCK_S ? "   <-- still" : "")}"
+                              + $"{(k.confine >= CONFINE_S ? $"   <-- confined {k.confine:0} s" : "")}");
         foreach (var (eid, k) in track.OrderByDescending(v => v.Value.jam).Take(5))
             if (k.jam > 0f && !faults.ContainsKey(eid))
                 Console.WriteLine($"{Detail(world, eid, k)}, {Ground(world, k)}"
@@ -219,6 +240,15 @@ public static class StuckCheck
             k.path_end = k.route >= 0 ? world.routes[k.route].pts.Count : 0;
             k.ordered = r.nav_speed > CREEP && k.d > ORDER_EPS;
             if (k.ordered && k.still > k.worst) k.worst = k.still;
+            if (k.cx == 0f && k.cz == 0f) { k.cx = p.x; k.cz = p.z; }
+            if (MathUtil.dist2d(k.cx, k.cz, p.x, p.z) > CONFINE_R || !k.ordered)
+            {
+                k.cx = p.x;
+                k.cz = p.z;
+                k.confine = 0f;
+            }
+            else k.confine += DT;
+            if (k.confine > k.confine_worst) k.confine_worst = k.confine;
             k.want = MathF.Sqrt(r.vel_cmd.x * r.vel_cmd.x + r.vel_cmd.z * r.vel_cmd.z);
             k.speed = MathF.Sqrt(r.vel.x * r.vel.x + r.vel.z * r.vel.z);
         }
@@ -228,19 +258,21 @@ public static class StuckCheck
     private static void Minute(World world, Dictionary<int, Track> track,
                                int mechs, int apcs, float walked)
     {
-        int ordered = 0, still = 0, stuck = 0, crawl = 0;
+        int ordered = 0, still = 0, stuck = 0, crawl = 0, confined = 0;
         var worst = 0f;
         foreach (var k in track.Values)
         {
             if (k.ordered) ordered += 1;
             if (k.crawl >= 60f) crawl += 1;
+            if (k.confine_worst >= CONFINE_S) confined += 1;
             if (k.still < STILL_S) continue;
             still += 1;
             if (k.still > worst) worst = k.still;
             if (k.ordered) stuck += 1;
         }
         Console.WriteLine($"t={world.time,4:0}s {track.Count,6} {mechs,5} {apcs,4} {ordered,8} "
-                          + $"{still,6} {stuck,6} {crawl,6} {worst,7:0} {walked / 1000f,7:0.0} km");
+                          + $"{still,6} {stuck,6} {crawl,6} {worst,7:0} {confined,8} "
+                          + $"{walked / 1000f,7:0.0} km");
         foreach (var (eid, k) in track.OrderByDescending(v => v.Value.still).Take(SHOWN))
             if (k.still >= STILL_S) Console.WriteLine($"{Detail(world, eid, k)}, {Ground(world, k)}");
     }

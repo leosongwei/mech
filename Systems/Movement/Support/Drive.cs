@@ -12,7 +12,9 @@ namespace Mech.Server.Systems.Movement;
 public static class Drive
 {
     /// <summary>How close a walking hull wants to come to its way point before it
-    /// counts as reached (`nav` step, metres).</summary>
+    /// counts as reached (`nav` step, metres).  A way point that stands beside a
+    /// house allows less (`Nav.add`): the figure here is the lookahead of a hull on
+    /// the open lane, where the line past a way point is the line to it.</summary>
     public const float LEGS_ARRIVE = 55.0f;
 
     // the fan a walking hull tries when the step ahead of it is blocked: straight

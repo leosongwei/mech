@@ -138,7 +138,7 @@ public static class Paths
         foreach (var g in world.ecs.groups(NavColumns.OnCrew))
         {
             var c = new NavColumns(g);
-            for (int i = 0; i < c.pos.Length / 3; i++)
+            for (int i = 0; i < c.n; i++)
             {
                 int eid = c.ids[i];
                 if (c.nav_speed[i] < 1f)

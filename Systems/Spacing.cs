@@ -84,7 +84,14 @@ public static class Spacing
         }
     }
 
-    /// <summary>The live rounds of one side and the two centres each of them has.</summary>
+    /// <summary>The live rounds of one side that have nowhere to be, and the two centres
+    /// each of them has.
+    ///
+    /// A round with a hull to go and kill is not part of this: its centres are its
+    /// target's place (`Systems/Recon.cs`), it neither pushes nor is pushed, and the
+    /// formation that is left is the same formation it would have been had that round
+    /// never been launched.  The moment the hull is gone the round joins the flight, with
+    /// its centres already standing where that hull died.</summary>
     private static void _gather(World world, ECS e, int faction)
     {
         _ids.Clear(); _want.Clear(); _act.Clear(); _prev.Clear(); _next.Clear();
@@ -94,6 +101,7 @@ public static class Spacing
             if (e.uv("proj_kind")[pid] != Defs.PROJ_DRONE) continue;
             if (e.uv("faction")[pid] != faction) continue;
             if (!Flights.flying(e.fv("first_hit_t")[pid])) continue;
+            if (e.iv("target")[pid] >= 0) continue;      // it has a hull: not a loiterer
             _ids.Add(pid);
             var w = e.fv("orbit").get3(pid);
             var a = e.fv("orbit_act").get3(pid);

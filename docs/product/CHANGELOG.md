@@ -22,7 +22,9 @@
   **消失点**当作新的盘旋位置。
 - **同一处盘旋的弹互相挤开**：弹有"被告知绕哪里"和"实际绕哪里"两个点，后者由本方的其余弹
   推开（最近两条圆心 577 m，新来一发只把邻居挪 258 m），一队弹因此在目标上空铺开，不再绕
-  同一个圆心转、也不再被一发爆炸成片带走。
+  同一个圆心转、也不再被一发爆炸成片带走。**有目标的一发不参与**：它的两个点每 tick 贴在
+  那台车上，所以目标在它到场前被打掉时，它就地在**目标被击毁的位置**开始盘旋（十六发压一排
+  六台车：六台全毁，剩下的弹停在 111–510 m 内；改前只打掉三台、剩下的被推到 588 m 外）。
 - 涉及页面：[systems/datalink.md](systems/datalink.md)（新页）、[systems/sight.md](systems/sight.md)
   §1.7、[systems/seekers.md](systems/seekers.md) §1.4/§1.6、[systems/flight.md](systems/flight.md)
   §1.6、[systems/ai.md](systems/ai.md) §1.3.1、[modes/battle.md](modes/battle.md) §1.6、

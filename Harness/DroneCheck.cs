@@ -53,6 +53,8 @@ public static class DroneCheck
         _launch();
         Console.WriteLine("\n== a hull coming at us ==");
         _head_on();
+        Console.WriteLine("\n== sixteen let go at one hull, then at whatever is left ==");
+        _salvo();
         Console.WriteLine("\n== the trigger: with a ring and without one ==");
         _trigger();
         Console.WriteLine("\n== what a radar sees it by ==");
@@ -703,6 +705,129 @@ public static class DroneCheck
             Console.WriteLine("  by time   " + string.Join("  ", byT));
             Console.WriteLine("  by ground " + string.Join("  ", byX));
         }
+    }
+
+    /// <summary>Sixteen rounds released at one hull, at the hulls beside it, and what each
+    /// of them does when the hull it was sent at dies before it arrives.
+    ///
+    /// The range test the pilot ran: lock a hull, pull the trigger, wait a few seconds,
+    /// empty the rack at the same hull.  The first round kills it; the rest are still
+    /// climbing.  What the side owes them then is (a) the ground the hull died on as a
+    /// place to circle and (b) the hulls beside that one, two rounds each, because that is
+    /// what the assignment is for.  What the row prints is what each round did with its
+    /// time: how many hulls were assigned, how many died, and where the rounds that had
+    /// nothing to kill ended up circling.
+    /// </summary>
+    private static void _salvo()
+    {
+        var world = _range();
+        var e = world.ecs;
+        float hx = 600f, hz = 900f;
+        int shooter = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, hx, hz,
+                                       weapons: new[] { WID, WID }, crew: false);
+        // six hulls down the lane in one rank, 200 m apart, 1.5 km out: everything within
+        // `Targeting.REACH` of the launch point, and all inside the shooter's own cone
+        var hulls = new List<int>();
+        for (int k = 0; k < 6; k++)
+            hulls.Add(world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, hx + 1500f,
+                                       hz - 500f + k * 200f, weapons: new[] { Defs.WID_NONE,
+                                       Defs.WID_NONE }, crew: false));
+        Check.aim_east(world, shooter);
+        var rack = e.arch_of(shooter)!;
+        int row = e.row_of(shooter);
+        var rounds = new List<int>();
+        var first = new Dictionary<int, int>();      // round -> the hull it was fired at
+        float secs = 0f;
+        // one round at t=0, the rest of the sixteen every half second from t=3 s: the first
+        // is already on its way down when the rack empties
+        for (int shot = 0; shot < 16; shot++)
+        {
+            float at = shot == 0 ? 0f : 3f + (shot - 1) * 0.5f;
+            while (secs < at) { world.update(DT); secs += DT; }
+            int arm = shot % 2;
+            rack.u8("weapon")[row * 2 + arm] = (byte)WID;
+            rack.i("mag")[row * 2 + arm] = WD.mag;
+            rack.f("cool")[row * 2 + arm] = 0f;
+            // the rack is emptied at the hull the sight is on, and the sight follows the
+            // fighting: once the first one is dead the ring sits on the next hull along
+            int aim = _nearest_alive(world, hulls, shooter);
+            if (aim < 0) break;
+            _aim(world, shooter, aim);
+            var had = new HashSet<int>(world.projectiles());
+            Weapons.fire(world, shooter, arm, WID, WD, aim);
+            foreach (int pid in world.projectiles())
+                if (!had.Contains(pid)) { rounds.Add(pid); first[pid] = aim; break; }
+        }
+        // ...and let them all fly it out, remembering where each hull was last alive (a
+        // destroyed hull's id holds nothing, so the places have to be kept here)
+        var was = new Dictionary<int, Vec3>();
+        for (int t = 0; (float)t * DT < 90f; t++)
+        {
+            foreach (int hull in hulls)
+                if (e.is_alive(hull)) was[hull] = e.fv("pos").get3(hull);
+            world.update(DT);
+            // the shooter keeps the picture: a hull nobody is looking at is a hull nobody
+            // can be sent after
+            _aim(world, shooter, _nearest_alive(world, hulls, shooter));
+        }
+        foreach (int hull in hulls)
+            if (e.is_alive(hull)) was[hull] = e.fv("pos").get3(hull);
+        int dead = 0;
+        foreach (int hull in hulls) if (!e.is_alive(hull)) dead++;
+        int flying = 0, hunting = 0;
+        var ends = new List<float>();
+        foreach (int pid in rounds)
+        {
+            if (!e.is_alive(pid)) continue;
+            flying++;
+            if (e.iv("target")[pid] >= 0) hunting++;
+            // where it means to circle: from the hull it was fired at as it died, or from
+            // the hull it is still diving on
+            var a = e.fv("orbit_act").get3(pid);
+            float best = float.MaxValue;
+            foreach (var p in was.Values)
+                best = MathF.Min(best, MathUtil.dist2d(a.x, a.z, p.x, p.z));
+            ends.Add(best);
+        }
+        ends.Sort();
+        Console.WriteLine($"16 rounds at one hull of six: {dead}/6 hulls dead, {flying} rounds"
+                          + $" still flying ({hunting} on a hull)");
+        Console.WriteLine($"  the rounds left over circle {(ends.Count > 0 ? $"{ends[0]:0}-{ends[^1]:0} m" : "-")}"
+                          + $" from where their hulls died (median "
+                          + $"{(ends.Count > 0 ? ends[ends.Count / 2] : 0):0} m)");
+    }
+
+    private static int _nearest_alive(World world, List<int> hulls, int from)
+    {
+        var e = world.ecs;
+        var p = e.fv("pos").get3(from);
+        int best = -1;
+        float best_d = float.MaxValue;
+        foreach (int hull in hulls)
+        {
+            // a dead hull's id can already belong to the wreck it left: a unit is a unit
+            if (!e.is_alive(hull) || !e.has(hull, "etype")) continue;
+            var q = e.fv("pos").get3(hull);
+            float d = MathUtil.dist2d(p.x, p.z, q.x, q.z);
+            if (d >= best_d) continue;
+            best_d = d;
+            best = hull;
+        }
+        return best;
+    }
+
+    /// <summary>Point a sight at a hull (a puppet has no aperture of its own, so the
+    /// harness writes the same three angles the player's client sends).</summary>
+    private static void _aim(World world, int eid, int target)
+    {
+        if (target < 0) return;
+        var e = world.ecs;
+        var p = e.fv("pos").get3(target);
+        var eye = Weapons.aim_of(world, eid).Item1;
+        float dy = p.y + Defs.UNIT_DEFS[e.uv("etype")[target]].height * 0.5f - eye.y;
+        float dx = p.x - eye.x, dz = p.z - eye.z;
+        e.fv("sight_yaw")[eid] = MathF.Atan2(dz, dx);
+        e.fv("sight_pitch")[eid] = MathF.Atan2(dy, MathF.Sqrt(dx * dx + dz * dz));
     }
 
     /// <summary>The two ways a pilot lets one go: with the ring on a hull, and with

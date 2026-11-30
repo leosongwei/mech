@@ -14,6 +14,13 @@
 // necessarily the round sent after it.  The aperture is the round's sight head, the same
 // one a crew carries, swinging its search pattern in `Flights.LoiterSearch`.
 //
+// A round that *has* a hull does one thing here: its two centres are written onto that
+// hull, every tick.  Not because the guidance needs them - a round on its way to a hull
+// flies at the hull - but because they are what is left in its hands the moment the hull
+// is gone.  A salvo fired at one hull and waiting its turn must take up the ground that
+// hull died on, and a centre that was last written at the muzzle is the ground it was
+// standing on when the shot went off.
+//
 // The loiter centre follows the last thing this round knew.  A round whose hull dies -
 // or walks out of everything the side can see - keeps the point it was staring at, and
 // *that* is where it goes back to circling: the spot the target vanished from is the
@@ -42,13 +49,29 @@ public static class Recon
             var c = new SeekerColumns(g);
             var s = new SightColumns(g);
             var orbit = g.f("orbit");
+            var act = g.f("orbit_act");
             for (int i = 0; i < c.n; i++)
             {
-                if (!Flights.flying(c.hit_t[i]) || c.target[i] >= 0) continue;
+                if (!Flights.flying(c.hit_t[i])) continue;
+                if (c.target[i] >= 0) { _follow(world, c, orbit, act, i); continue; }
                 if (c.has_mem(i)) _recentre(c, orbit, i);
                 _report(world, c, s, i);
             }
         }
+    }
+
+    /// <summary>The hull this round is going to: both centres stand on it.  They are not
+    /// moved by `Systems/Spacing.cs` while it holds a hull, so what they say when the hull
+    /// dies is exactly where it died.</summary>
+    private static void _follow(World world, SeekerColumns c, float[] orbit, float[] act,
+                                int i)
+    {
+        int tid = c.target[i];
+        if (!world.ecs.is_alive(tid)) return;
+        var deck = Head.deck(world, tid);
+        orbit[i * 3] = act[i * 3] = deck.x;
+        orbit[i * 3 + 1] = act[i * 3 + 1] = 0f;
+        orbit[i * 3 + 2] = act[i * 3 + 2] = deck.z;
     }
 
     /// <summary>The hull is gone: circle the spot it was last believed to be on, and

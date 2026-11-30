@@ -98,26 +98,46 @@ public static class Seeker
         var eye = s.eye_at(i);
         int mine = c.faction[i];
 
-        // ---- the lock we had, if it is still a lock -------------------------
+        // ---- the hull we were given, for as long as the side knows anything --------
+        //
+        // Three answers, in this order.  Its own eye: the hull itself, at its place and
+        // velocity as they are now.  The side's memory of it: the last place and velocity
+        // anything on the side saw, which is what every round in the air is flying at the
+        // moment its own line is cut - and, when it is someone else's eye that keeps it
+        // fresh, is the truth.  Nothing: the round's own walked memory, below.
+        //
+        // A round holds the hull it was given until that hull dies.  Losing sight of a hull
+        // is not a reason to release it (the side still knows where it was), and there is
+        // nothing for a loitering munition to re-pick: the picking is not its own
+        // (`Systems/Targeting.cs`).
         int tid = c.target[i];
         if (tid >= 0 && Scan.faction_of(world, tid) != mine && e.is_alive(tid))
         {
-            var deck = Head.deck(world, tid);
-            string why = Sight.why(world, eye, deck);
-            if (why.Length == 0 || Datalink.known(world, mine, tid))
+            var live = Head.deck(world, tid);
+            string why = Sight.why(world, eye, live);
+            if (why.Length == 0)
             {
-                hold(world, c, i, tid, deck, e.fv("vel").get3(tid));
+                // the round sees it: the sighting is as good as a vehicle's, so it goes on
+                // the side's table
+                hold(world, c, i, tid, live, e.fv("vel").get3(tid), report: true);
                 return;
             }
-            // the seeker is blind: log it (the smoke test on the range is read
-            // straight out of the server log, at DEBUG) and fall through to the memory
+            if (Datalink.remember(world, mine, tid) is { } row)
+            {
+                hold(world, c, i, tid, Head.deck(row.pos, Head.height_of(world, tid)),
+                     row.vel, report: false);
+                return;
+            }
+            // nothing on the side has seen it for `Datalink.MEMORY`: log it (the smoke test
+            // on the range is read straight out of the server log, at DEBUG) and fall
+            // through to this round's own memory
             if (log.IsEnabled(LogLevel.Debug))
                 log.LogDebug("seeker of missile {pid} lost the lock on hull {tid}: {why} "
                              + "on the line of sight ({dist:F0} m out, {age:F1} s in the air)",
-                             c.ids[i], tid, why, MathUtil.dist(eye, deck), c.age[i]);
+                             c.ids[i], tid, why, MathUtil.dist(eye, live), c.age[i]);
             world.emit("seeker", ("x", eye.x), ("y", eye.y), ("z", eye.z),
                        ("faction", mine), ("tid", tid), ("proj", c.ids[i]), ("why", why),
-                       ("dist", MathF.Round(MathUtil.dist(eye, deck), 1)));
+                       ("dist", MathF.Round(MathUtil.dist(eye, live), 1)));
         }
 
         // ---- no lock: stare at where the hull should be ---------------------
@@ -132,17 +152,18 @@ public static class Seeker
         c.stare[i] = any ? (byte)1 : (byte)0;
     }
 
-    /// <summary>The hull is this round's: the stare point is its deck, the velocity is
-    /// the one it is really travelling at, and the sighting goes into the side's shared
-    /// picture.</summary>
+    /// <summary>The hull is this round's: the stare point is its deck and the velocity is
+    /// the one it is travelling at.  `report` is whether the point is the round's own
+    /// sighting - only then does it go on the side's table, because a point the side
+    /// already gave the round is not news.</summary>
     public static void hold(World world, SeekerColumns c, int i, int tid, Vec3 deck,
-                            Vec3 vel)
+                            Vec3 vel, bool report)
     {
         c.target[i] = tid;
         set3(c.mem, i, deck);
         set3(c.memv, i, vel);
         c.stare[i] = 1;
-        Datalink.report(world, c.faction[i], tid);
+        if (report) Datalink.report(world, c.faction[i], tid);
     }
 
     public static void set3(float[] a, int i, Vec3 v)

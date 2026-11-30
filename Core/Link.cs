@@ -25,40 +25,35 @@ public enum LinkKind : byte
 
 /// <summary>One contact: the report, plus who has been told to go and kill it.
 ///
-/// A row carries two stamps, because a row has two kinds of witness.  A vehicle that
-/// looks at a hull says what it sees *now* (`eye`): the moment nothing on the side is
-/// looking, the contact is gone, and that exactness is what every crew's aim is built on.
-/// A guided round reports the hull it holds (`look`): that report is written a stage
-/// after the AI block reads the picture, so it stays valid for `Datalink.LIFE` ticks
-/// after the last one.  One row, both witnesses, and no consumer has to know which of
-/// them saw it.</summary>
+/// A row is the *last known* state, not a claim about now.  `stale` is how long ago
+/// anything on the side last looked at it: the look that saw it writes zero, every tick
+/// after that adds the step, and at `Datalink.MEMORY` the row is gone.  A contact that is
+/// still being looked at therefore never ages, and one nobody has looked at for half a
+/// minute is forgotten - which is the whole of the memory this table has.
+/// </summary>
 public sealed class LinkRow
 {
     public int faction;
     public Vec3 pos;
     public Vec3 vel;
     public LinkKind kind;
-    /// <summary>The tick a vehicle last looked at it: exact, valid for that tick only.</summary>
-    public int eye = -1;
-    /// <summary>The tick a guided round last reported it: valid for `Datalink.LIFE`
-    /// ticks, because the report is one stage behind the picture.</summary>
-    public int look = -1;
-    /// <summary>The freshest of the two.</summary>
-    public int seen => eye > look ? eye : look;
+    /// <summary>Seconds since the last look at it.  Written to zero by the eye that saw
+    /// it (a vehicle's, or a guided round's), summed with the step every tick otherwise.</summary>
+    public float stale;
     /// <summary>The loitering munitions assigned to this contact, at most
     /// `Targeting.PER_TARGET` of them (`Systems/Targeting.cs`).</summary>
     public readonly List<int> drones = new();
 
     public bool is_hull => kind != LinkKind.missile;
 
-    public void write(int faction, LinkKind kind, Vec3 pos, Vec3 vel, int tick, bool eye)
+    /// <summary>Write what the eye saw.  The row is as fresh as it can be.</summary>
+    public void write(int faction, LinkKind kind, Vec3 pos, Vec3 vel)
     {
         this.faction = faction;
         this.kind = kind;
         this.pos = pos;
         this.vel = vel;
-        if (eye) this.eye = tick;
-        else look = tick;
+        stale = 0f;
     }
 }
 
@@ -71,17 +66,15 @@ public sealed class LinkTable
 
     public LinkRow? get(int eid) => rows.TryGetValue(eid, out var row) ? row : null;
 
-    /// <summary>Write a report, creating the row if this is the first one.  `eye` is
-    /// which of the two witnesses the report is from.</summary>
-    public LinkRow write(int eid, int faction, LinkKind kind, Vec3 pos, Vec3 vel, int tick,
-                         bool eye)
+    /// <summary>Write a report, creating the row if this is the first one.</summary>
+    public LinkRow write(int eid, int faction, LinkKind kind, Vec3 pos, Vec3 vel)
     {
         if (!rows.TryGetValue(eid, out var row))
         {
             row = new LinkRow();
             rows[eid] = row;
         }
-        row.write(faction, kind, pos, vel, tick, eye);
+        row.write(faction, kind, pos, vel);
         return row;
     }
 

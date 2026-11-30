@@ -59,6 +59,12 @@ public static class Spacing
     /// <summary>Sweeps per tick.</summary>
     public const int SWEEPS = 4;
 
+    /// <summary>How close to the map's edge a centre may sit: two loiter radii, so the
+    /// whole circle it flies stays on the ground with a turn's worth of slack.  A round
+    /// whose circle is off the map flies into the wall and dies there, and "it was told to
+    /// watch a point outside the world" is not a reason to lose a round.</summary>
+    public const float EDGE = 2f * Defs.DRONE_ORBIT_R;
+
     private const float GOLDEN = 2.39996323f;   // radians, the golden angle
 
     // reused per side: the rounds, the two centres, the tick's starting centres, and the
@@ -80,7 +86,7 @@ public static class Spacing
                 _spread();
                 _apply();
             }
-            _write(e);
+            _write(world, e);
         }
     }
 
@@ -103,11 +109,10 @@ public static class Spacing
             if (!Flights.flying(e.fv("first_hit_t")[pid])) continue;
             if (e.iv("target")[pid] >= 0) continue;      // it has a hull: not a loiterer
             _ids.Add(pid);
-            var w = e.fv("orbit").get3(pid);
-            var a = e.fv("orbit_act").get3(pid);
-            // plan positions: the height of a loiter centre is the terrain's business
-            _want.Add(new Vec3(w.x, 0f, w.z));
-            _act.Add(new Vec3(a.x, 0f, a.z));
+            // plan positions, held inside the map: the height of a loiter centre is the
+            // terrain's business, and a centre off the edge is a round lost to the wall
+            _want.Add(_inside(world, e.fv("orbit").get3(pid)));
+            _act.Add(_inside(world, e.fv("orbit_act").get3(pid)));
         }
         _prev.AddRange(_act);
         _next.AddRange(_act);
@@ -177,12 +182,20 @@ public static class Spacing
         }
     }
 
-    private static void _write(ECS e)
+    private static void _write(World world, ECS e)
     {
         for (int i = 0; i < _ids.Count; i++)
         {
-            var a = _act[i];
+            var a = _inside(world, _act[i]);
             e.fv("orbit_act").set3(_ids[i], a.x, 0f, a.z);
         }
+    }
+
+    /// <summary>One plan position, kept `EDGE` inside the map.</summary>
+    private static Vec3 _inside(World world, Vec3 p)
+    {
+        var t = world.terrain;
+        return new Vec3(Math.Clamp(p.x, EDGE, t.w * Terrain.TILE - EDGE), 0f,
+                        Math.Clamp(p.z, EDGE, t.d * Terrain.TILE - EDGE));
     }
 }

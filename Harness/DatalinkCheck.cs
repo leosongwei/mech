@@ -34,7 +34,7 @@ public static class DatalinkCheck
         // a row is a report: who, where, how fast and what kind of thing, not just a bit
         bool vehicles_only = row0 is not null && !red.has(foot) && !red.has(observer)
                              && !Datalink.table(world, Defs.FACTION_BLUE).has(target);
-        bool stamped = row0 is { seen: var seen } && seen == world.tick;
+        bool stamped = row0 is { stale: 0f };
         bool carries = row0 is { kind: LinkKind.vehicle };
         Line("observe", $"red {Datalink.known(world, Defs.FACTION_RED, target)}, "
                          + $"blue {Datalink.known(world, Defs.FACTION_BLUE, target)}, "
@@ -42,8 +42,9 @@ public static class DatalinkCheck
              independent && vehicles_only && stamped && carries, ref bad);
 
         e.fv("sight_yaw")[observer] = MathF.PI;
-        // a vehicle's look is exact: the tick nobody is looking, the contact is gone
-        world.update(DT);
+        // a contact is current for a report's worth of ticks after the last look and then
+        // stops being current, while the row itself stays remembered (`link-memory`)
+        for (int t = 0; t < (int)(Datalink.CURRENT * 30f) + 2; t++) world.update(DT);
         bool outside = !Datalink.known(world, Defs.FACTION_RED, target);
         Aim(world, observer, target);
         int far = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 4100f, sz,
@@ -74,11 +75,20 @@ public static class DatalinkCheck
         bool union = Sight.why(world, eye, body) == "smoke"
                      && Datalink.known(world, Defs.FACTION_RED, target);
         e.destroy(second);
-        int last = Datalink.table(world, Defs.FACTION_RED).get(target)?.eye ?? -1;
-        world.update(DT);
-        bool lost = !Datalink.known(world, Defs.FACTION_RED, target) && last < world.tick;
-        Line("union-loss", $"second observer kept contact {union}; all lost {lost};"
-                          + $" last look {last}", union && lost, ref bad);
+        // a contact is current for a report's worth of ticks after the last look and then
+        // stops being current, while the row itself stays remembered for `MEMORY` seconds
+        int stale_after = 0;
+        for (int t = 0; t <= (int)(Datalink.CURRENT * 30f) + 1; t++)
+        {
+            world.update(DT);
+            stale_after++;
+            if (!Datalink.known(world, Defs.FACTION_RED, target)) break;
+        }
+        bool lost = !Datalink.known(world, Defs.FACTION_RED, target)
+                    && Datalink.remember(world, Defs.FACTION_RED, target) is not null;
+        Line("union-loss", $"second observer kept contact {union}; not current after"
+                          + $" {stale_after} tick, still remembered {lost}",
+             union && lost, ref bad);
 
         var view = new Netcode.SnapshotView { faction = Defs.FACTION_RED, x = tp.x, z = tp.z };
         byte[] hidden = Netcode.snapshot_bytes(world, view);
@@ -169,6 +179,7 @@ public static class DatalinkCheck
         RoundReport(ref bad);
         Volley(ref bad);
         Assign(ref bad);
+        Memory(ref bad);
 
         e.validate();
         return bad == 0 ? 0 : 1;
@@ -487,6 +498,93 @@ public static class DatalinkCheck
                                  p, new Vec3(Defs.DRONE_CRUISE, 0f, 0f),
                                  Defs.WEAPONS[Defs.WID_LOITER].life, -1,
                                  orbit: new Vec3(o.x, 0f, o.z));
+    }
+
+    /// <summary>The table's memory: what the side keeps after its eyes have left, and what
+    /// it sends after a contact that comes back.
+    ///
+    /// A hull nobody is looking at is no longer *current* (no crew may aim at it) but it is
+    /// still *remembered* for `Datalink.MEMORY`: the last place and velocity anything saw,
+    /// which is where a munition on its way to it flies and what the assignment sends
+    /// rounds at.  Thirty seconds later the row goes, and with it the list of rounds on it.
+    /// A hull that comes back after that is a fresh entry - two more rounds may be sent at
+    /// it even though the two old ones are still up there hunting it, because they now have
+    /// nothing but their own memory to fly on.
+    /// </summary>
+    private static void Memory(ref int bad)
+    {
+        var world = new World(7, "range");
+        world.systems.Remove(Modes.Range.Targets.run);
+        world.systems.Remove(Modes.Range.Interceptor.run);
+        var e = world.ecs;
+        Clean(world);
+        var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
+        int observer = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+                                        weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        int target = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 800f, sz,
+                                      weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        var tp0 = e.fv("pos").get3(target);
+        Aim(world, observer, target);
+        world.update(DT);
+        // the eyes come off it: not current any more, still remembered
+        e.fv("sight_yaw")[observer] = MathF.PI;
+        for (int t = 0; t < (int)(Datalink.CURRENT * 30f) + 2; t++) world.update(DT);
+        var row = Datalink.remember(world, Defs.FACTION_RED, target);
+        bool stale = !Datalink.known(world, Defs.FACTION_RED, target) && row is not null;
+        bool placed = row is { } r0 && MathUtil.dist2d(r0.pos.x, r0.pos.z, tp0.x, tp0.z) < 5f;
+        // two rounds 2 km off, scattered round the base: nothing but the memory can send
+        // them, because nobody is looking at the hull
+        int[] sent =
+        {
+            _drone(world, sx - 1000f, sz - 500f, target),
+            _drone(world, sx - 1000f, sz + 500f, target),
+        };
+        for (int t = 0; t < 3; t++) world.update(DT);
+        bool sent_ok = e.iv("target")[sent[0]] == target && e.iv("target")[sent[1]] == target
+                       && Datalink.table(world, Defs.FACTION_RED).get(target)?.drones.Count
+                          == Targeting.PER_TARGET;
+        // ...and thirty seconds of nobody looking: the row goes, and the rounds on it die
+        // with it - a contact that is forgotten is a contact whose entry, and whose list,
+        // the side no longer has
+        foreach (int pid in sent) e.destroy(pid);
+        for (int t = 0; t < (int)(Datalink.MEMORY * 30f) + 2; t++) world.update(DT);
+        bool forgot = Datalink.remember(world, Defs.FACTION_RED, target) is null;
+        // the hull comes back.  Two rounds are already on it from the entry that was
+        // forgotten (here they are started holding it, because what this row measures is the
+        // accounting): the fresh entry takes two more, and now four are hunting one hull
+        Aim(world, observer, target);
+        world.update(DT);
+        var fresh0 = Datalink.table(world, Defs.FACTION_RED).get(target);
+        bool empty = fresh0 is not null && fresh0.drones.Count == 0;
+        var old = new List<int>();
+        for (int k = 0; k < 2; k++)
+        {
+            var p = new Vec3(tp0.x + 700f, world.terrain.height_at(tp0.x + 700f, tp0.z + k * 60f)
+                             + Defs.DRONE_AGL, tp0.z + k * 60f);
+            old.Add(world.spawn_round(-1, Defs.FACTION_RED, Defs.WID_LOITER, Defs.PROJ_DRONE,
+                                      p, new Vec3(Defs.DRONE_CRUISE, 0f, 0f),
+                                      Defs.WEAPONS[Defs.WID_LOITER].life, target,
+                                      mem: Head.deck(world, target), memVel: Vec3.zero,
+                                      orbit: new Vec3(tp0.x, 0f, tp0.z)));
+        }
+        int[] more =
+        {
+            _drone(world, tp0.x - 800f, tp0.z - 300f, target),
+            _drone(world, tp0.x - 800f, tp0.z + 300f, target),
+        };
+        for (int t = 0; t < 3; t++) world.update(DT);
+        var fresh = Datalink.table(world, Defs.FACTION_RED).get(target);
+        int chasing = 0;
+        foreach (int pid in old) if (e.is_alive(pid) && e.iv("target")[pid] == target) chasing++;
+        foreach (int pid in more) if (e.is_alive(pid) && e.iv("target")[pid] == target) chasing++;
+        bool four = fresh is not null && fresh.drones.Count == Targeting.PER_TARGET
+                    && chasing == 4;
+        Line("link-memory", $"stale {stale} at its last place {placed}, sent off the"
+                            + $" memory {sent_ok}, forgotten after {Datalink.MEMORY:0} s"
+                            + $" {forgot}, back with an empty list {empty}: "
+                            + $"{fresh?.drones.Count ?? -1} listed / {chasing} chasing",
+             stale && placed && sent_ok && forgot && empty && four, ref bad);
+        e.validate();
     }
 
     /// <summary>A red crew on a hostile APC 700 m east with `wid` on one arm and `other`

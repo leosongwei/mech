@@ -33,10 +33,11 @@ namespace Mech.Server.Systems;
 
 public static class Targeting
 {
-    /// <summary>How far a round may be sent at a contact: 2 km.  A munition cruises at
-    /// 41.7 m/s, so this is three quarters of a minute of flight from where it is
-    /// loitering.</summary>
-    public const float REACH = 2000f;
+    /// <summary>How far a round may be sent at a contact: 3 km, the same reach its tube
+    /// already had (`Defs.DRONE_REACH`, `Defs.LOITER_TOWN_REACH`).  A munition cruises at
+    /// 41.7 m/s, so this is eighty seconds of flight - a fifth of the battery - and a
+    /// round is only ever sent at what the side can still see.</summary>
+    public const float REACH = 3000f;
 
     /// <summary>How many rounds one contact may soak up.</summary>
     public const int PER_TARGET = 2;

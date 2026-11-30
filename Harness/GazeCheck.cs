@@ -430,6 +430,11 @@ public static class GazeCheck
             var remembered = new Vec3(e.fv("ai_tgt").get(crew, 0), e.fv("ai_tgt").get(crew, 1),
                                       e.fv("ai_tgt").get(crew, 2));
             e.destroy(observer);
+            // the link goes stale a report's worth of ticks after the last look; the hull
+            // only moves once it has, or the crew would be taking a contact it is still
+            // allowed to see (`Datalink.known`)
+            for (int k = 0; k < 8 && Datalink.known(world, Defs.FACTION_RED, target); k++)
+                Step(world, crew);
             var truth = e.fv("pos").get3(target);
             e.fv("pos").set3(target, truth.x + 100f, truth.y, truth.z);
             e.fv("vel").set3(target, 0f, 0f, 0f);

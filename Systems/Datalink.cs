@@ -27,17 +27,26 @@ public static class Datalink
 {
     public const float RANGE = 4000f;
     public const float CONE = Defs.BEAM_CONE;
-    /// <summary>How many ticks a row survives without a report: one report plus the lag
-    /// of a stage that writes it after the AI block has read the picture, and the slack
-    /// of a receiver whose look is intermittent.</summary>
-    public const int LIFE = 4;
+    /// <summary>How stale a contact may be and still answer "where is it *now*": one step
+    /// plus the lag of a guided round's report, which a stage writes after the AI block has
+    /// read the picture, so a sighting a round made is still news when the crews look at
+    /// the next tick.  This is the window a crew's aim, the fire control and the wire are
+    /// built on.</summary>
+    public const float CURRENT = 2f / 30f;
+
+    /// <summary>How long a hull's row outlives the last look on it: 30 s.  The row keeps
+    /// the last place and velocity the side ever had, which is what a munition on its way to
+    /// that hull flies at and what the target assignment sends rounds at.  Past this the
+    /// side has forgotten it: the row goes, and a round that was sent at it walks its own
+    /// memory (`Systems/Seeker.cs`).</summary>
+    public const float MEMORY = 30f;
 
     public static LinkTable table(World world, int faction) => world.links[faction];
 
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        foreach (var side in world.links) prune(world, side);
+        foreach (var side in world.links) age(world, side, dt);
 
         int[] ids = Array.Empty<int>();
         float[] points = Array.Empty<float>();
@@ -61,8 +70,7 @@ public static class Datalink
                 int target = ids[k];
                 if (target == observer || !targetSet.Contains(target) || faction[target] == mine
                     || !e.is_alive(target)) continue;
-                var row = link.get(target);
-                if (row is not null && row.eye == world.tick) continue;
+                if (link.get(target) is { stale: 0f }) continue;   // already looked at
                 var p = new Vec3(points[k * 3], points[k * 3 + 1], points[k * 3 + 2]);
                 float dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z;
                 if (dx * dx + dy * dy + dz * dz > RANGE * RANGE) continue;
@@ -71,7 +79,7 @@ public static class Datalink
                 var at = new Vec3(p.x, p.y + td.height * 0.5f, p.z);
                 if (!Sight.clear(world, eye, at)) continue;
                 link.write(target, faction[target], _kind(e, target), p,
-                           e.fv("vel").get3(target), world.tick, eye: true);
+                           e.fv("vel").get3(target));
             }
         }
 
@@ -106,7 +114,7 @@ public static class Datalink
                 if (!Sight.clear(world, eye, p)) continue;
                 if (_placed(e, ovel, strength, eye, p, pid))
                     link.write(pid, faction[pid], LinkKind.missile, p,
-                               e.fv("vel").get3(pid), world.tick, eye: true);
+                               e.fv("vel").get3(pid));
             }
         }
     }
@@ -148,12 +156,27 @@ public static class Datalink
     private static bool in_cone(float yaw, float dx, float dz) =>
         MathF.Abs(MathUtil.wrap_pi(MathF.Atan2(dz, dx) - yaw)) <= CONE;
 
-    /// <summary>Is this hull in the faction's current picture: a vehicle's own
-    /// observation, or a guided round's sighting of the last few ticks.  One table, two
-    /// sources of observation, and a consumer does not need to know which of them saw
-    /// it.</summary>
+    /// <summary>Is this hull in the faction's *current* picture: a vehicle looking at it
+    /// this tick, or a guided round's sighting of the last few ticks.  One table, two
+    /// sources of observation, and a consumer does not need to know which of them saw it.
+    ///
+    /// This is the question a crew asks, and the answer is what its aim and its fire
+    /// control are built on: it is exact, and a contact nothing is looking at is gone from
+    /// it.  The table still remembers where that contact was (`remember`).</summary>
     public static bool known(World world, int faction, int target) =>
-        faction >= 0 && faction < world.links.Length && world.links[faction].has(target);
+        row(world, faction, target) is { } r && r.stale <= CURRENT;
+
+    /// <summary>What the side remembers about this contact: the row, with the last place
+    /// and velocity anything on the side saw, for `MEMORY` ticks after that look.  A round
+    /// on its way to a hull flies at this when its own eye is cut, and `Targeting` sends
+    /// rounds at it - "somebody on my side saw it twenty seconds ago" is enough to send a
+    /// munition somewhere.</summary>
+    public static LinkRow? remember(World world, int faction, int target) =>
+        row(world, faction, target);
+
+    private static LinkRow? row(World world, int faction, int target) =>
+        faction >= 0 && faction < world.links.Length ? world.links[faction].get(target)
+                                                     : null;
 
     /// <summary>A guided round is looking at this hull right now: the report carries the
     /// hull's place and velocity, so a contact nobody's optics have touched this tick
@@ -165,25 +188,31 @@ public static class Datalink
         var e = world.ecs;
         if (!e.is_alive(target) || !e.has(target, "vel")) return;
         world.links[faction].write(target, e.uv("faction")[target], _kind(e, target),
-                                   e.fv("pos").get3(target), e.fv("vel").get3(target),
-                                   world.tick, eye: false);
+                                   e.fv("pos").get3(target), e.fv("vel").get3(target));
     }
 
-    /// <summary>Forget the rows nothing witnesses any more, and every round: a missile
-    /// row is a placement about *now* and is written again by this tick's receivers.
+    /// <summary>Age the picture by one step and forget what has gone.
     ///
-    /// A hull row lives while one of its two witnesses does - a vehicle looking at it
-    /// this tick, or a round reporting it within `LIFE`.</summary>
-    private static void prune(World world, LinkTable link)
+    /// A hull row keeps its last place and velocity long after the eyes have left it,
+    /// because a munition that was sent at it needs somewhere to fly and the assignment
+    /// needs something to send rounds at - for `MEMORY` seconds, after which the side has
+    /// forgotten it.  When the row goes, so does the list of rounds that were on it: a
+    /// contact that comes back is a contact the side may send fresh rounds at, even if two
+    /// of the old ones are still up there hunting it (`Systems/Targeting.cs`).
+    ///
+    /// A missile row is a placement about *now*: it is dropped here and written again by
+    /// this tick's receivers, so it never outlives the tick that placed it, and a hull that
+    /// dies takes its row with it.</summary>
+    private static void age(World world, LinkTable link, float dt)
     {
         if (link.rows.Count == 0) return;
         var e = world.ecs;
         _dead.Clear();
         foreach (var (eid, row) in link.rows)
         {
-            if (row.kind == LinkKind.missile || !e.is_alive(eid)
-                || (row.eye < world.tick
-                    && (row.look < 0 || world.tick - row.look > LIFE))) _dead.Add(eid);
+            row.stale += dt;
+            if (row.kind == LinkKind.missile || !e.is_alive(eid) || row.stale > MEMORY)
+                _dead.Add(eid);
         }
         foreach (int eid in _dead) link.forget(eid);
     }

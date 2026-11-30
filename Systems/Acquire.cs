@@ -66,7 +66,7 @@ public static class Acquire
         int found = _acquire(world, c, s, i, anchor, eye, mine);
         if (found < 0) return;
         var st = Head.deck(world, found);
-        Seeker.hold(world, c, i, found, st, world.ecs.fv("vel").get3(found));
+        Seeker.hold(world, c, i, found, st, world.ecs.fv("vel").get3(found), report: true);
         if (log.IsEnabled(LogLevel.Debug))
             log.LogDebug("munition {pid} found hull {tid} ({dist:F0} m out, "
                          + "{age:F1} s in the air)", c.ids[i], found, MathUtil.dist(eye, st),

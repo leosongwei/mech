@@ -239,11 +239,23 @@ public static partial class Flights
                 bool circle = spot is null && _plan(p0, orbit) <= Defs.DRONE_ORBIT_R;
                 if (spot is not null)
                 {
-                    // a hull it has taken, still far out: null the rotation of the line
-                    // to it, the same law the dive ends in - turning onto the hull's
-                    // current bearing instead would fly a curve, and at 41.7 m/s the
-                    // curve is most of the motor
-                    a = _pn_level(p0, vel, spot.Value, tvel, wd.pn_n);
+                    // A hull it has taken, still far out: null the rotation of the line to
+                    // it, the same law the dive ends in - turning onto the hull's current
+                    // bearing instead would fly a curve, and at 41.7 m/s the curve is most
+                    // of the motor.
+                    //
+                    // Astern, though, there is no rotation to null and the law asks for
+                    // nothing: a proportional-navigation round sent at a hull behind it
+                    // would fly away from it until the battery ran out.  That is not a rare
+                    // case - a round loitering over a town is sent at whatever the side has
+                    // just found, and half of that is behind it - so the bearing is turned
+                    // in instead (`_turn`), and the PN law takes over once the hull is
+                    // anywhere but astern.
+                    var flat = new Vec3(spot.Value.x - p0.x, 0f, spot.Value.z - p0.z);
+                    bool astern = flat.len > 1e-3f
+                                  && flat.x * vhat.x + flat.z * vhat.z < 0f;
+                    a = astern ? _turn(vhat, speed, flat)
+                               : _pn_level(p0, vel, spot.Value, tvel, wd.pn_n);
                 }
                 else if (circle)
                 {

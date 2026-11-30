@@ -1434,6 +1434,13 @@ public static partial class Defs
     public const float APC_ARRIVE_LOOK = 1.1f;  // s of travel: 10 m at 9 m/s, 30 m at 27 m/s
     public const float APC_ARRIVE_MIN = 10.0f;  // m, slow: follow the line closely
     public const float APC_ARRIVE_MAX = 30.0f;  // m, quick: 30 m of arc is all the wheels can do anyway
+    // A way point that stands within ARRIVE_SITE tiles of a building, a rock or a base
+    // is taken at ARRIVE_TIGHT instead: the corner a wide lookahead would cut is the
+    // house, so the line there is walked round the way the planner drew it.
+    public const int ARRIVE_SITE = 2;           // tiles a way point looks for one
+    public const float ARRIVE_TIGHT = 12.0f;    // m, above `APC_TURN_R`: a car cannot hold a
+                                                // circle tighter than that, so a point inside it
+                                                // is one it orbits instead of reaching
     // How far inside a corner the hull is allowed to cut, in metres.  It is the one knob
     // that trades corner speed against holding the line: a fillet of radius R misses the
     // vertex by R * (1 / cos(angle / 2) - 1), so 8 m of budget puts a right angle at

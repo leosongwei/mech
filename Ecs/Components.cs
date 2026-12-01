@@ -159,6 +159,19 @@ public static class Components
         ecs.register("nav_x", Kind.F);
         ecs.register("nav_z", Kind.F);
         ecs.register("nav_speed", Kind.F);
+        // ---- the driver's answer -------------------------------------------
+        // What a mission needs and a driver owns: the way point of the route it
+        // really reached this tick (the cursor advanced through a point the hull was
+        // inside the acceptance radius of, `Systems/Movement/Support/Drive.cs`).
+        // `arr_skip` marks the other way the cursor moves - a detour, a shoved hull,
+        // a corner taken wide - which is *not* an arrival and never advances a
+        // mission.  The record is one tick's worth: `AiNavigate` reads it and clears
+        // it (`Systems/AI/Nav/AiNavigate.cs`).
+        ecs.register("arr_route", Kind.I, 1, -1);        // the route the way point belongs to
+        ecs.register("arr_leg", Kind.I, 1, -1);          // ...and which point of it (-1 = no record)
+        ecs.register("arr_x", Kind.F);                   // where it stands
+        ecs.register("arr_z", Kind.F);
+        ecs.register("arr_skip", Kind.U8);               // 1 = dropped behind the hull, not reached
         // What the crew *believes* about the hull it is working: [x, y, z, vx, vy,
         // vz, age, etype].  While the sight is clear it is the truth, refreshed
         // every tick; once the sight is cut (smoke, a crest, a house) the point
@@ -177,6 +190,63 @@ public static class Components
         // quantity the client gets off two velocity samples (`net.js`), measured
         // here from the velocity the ECS already holds.
         ecs.register("ai_tacc", Kind.F, 6, 0.0);
+
+        // ---- the crew's task -------------------------------------------------
+        // What an AI mech is *doing*, in its own components (`Systems/AI/Tasks/`):
+        // one task running, a fixed FIFO of `Defs.AI_TASK_QUEUE` records behind it,
+        // and nothing keyed by entity id in any table anywhere.  The current task and
+        // a queue entry are the same record shape, so popping is a copy.
+        //
+        // The task layer owns these columns and nothing else: it never writes `vel`,
+        // `vel_cmd` or `trigger`, and the behaviours never write a task.  A mission
+        // is a state machine over `ai_task_kind` / `ai_task_phase`, which is a
+        // different thing from `ai_state` (the tactical posture a driver produces).
+        ecs.register("ai_task_id", Kind.I, 1, 0);        // generation, so a late plan knows it is stale
+        ecs.register("ai_task_kind", Kind.U8);           // Systems/AI/Tasks/Tags.cs::TaskKind
+        ecs.register("ai_task_phase", Kind.U8);          // ...::TaskPhase
+        ecs.register("ai_task_flags", Kind.U8);          // ...::TaskFlag
+        ecs.register("ai_task_town", Kind.U8, 1, 255);   // a town index, 255 = none
+        ecs.register("ai_task_x", Kind.F);               // the point this task is working
+        ecs.register("ai_task_z", Kind.F);
+        ecs.register("ai_task_progress", Kind.I, 1, 0);  // semantic progress, read per kind
+        ecs.register("ai_task_limit", Kind.F);           // snapshot count, hold time, service time
+        // the task the policy wants to run after this one: written when the current
+        // task is queued, so a supply queued later cannot cut it out of the line
+        ecs.register("ai_next_kind", Kind.U8);
+        ecs.register("ai_next_town", Kind.U8, 1, 255);
+        ecs.register("ai_next_x", Kind.F);
+        ecs.register("ai_next_z", Kind.F);
+        ecs.register("ai_next_progress", Kind.I, 1, 0);
+        ecs.register("ai_next_limit", Kind.F);
+        // the fixed FIFO behind the current task
+        ecs.register("ai_q_count", Kind.U8);
+        ecs.register("ai_q_kind", Kind.U8, Defs.AI_TASK_QUEUE, 0.0);
+        ecs.register("ai_q_town", Kind.U8, Defs.AI_TASK_QUEUE, 0.0);
+        ecs.register("ai_q_x", Kind.F, Defs.AI_TASK_QUEUE, 0.0);
+        ecs.register("ai_q_z", Kind.F, Defs.AI_TASK_QUEUE, 0.0);
+        ecs.register("ai_q_progress", Kind.I, Defs.AI_TASK_QUEUE, 0.0);
+        ecs.register("ai_q_limit", Kind.F, Defs.AI_TASK_QUEUE, 0.0);
+        ecs.register("ai_q_flags", Kind.U8, Defs.AI_TASK_QUEUE, 0.0);
+        // a supply that has been triggered and is waiting for the task in hand to
+        // finish (`Systems/AI/Supply/AiSupplyPolicy.cs`), and the mission the policy
+        // is working on: the lane cursor a front hull has reached, the town a raider
+        // is working (`ai_goal`)
+        ecs.register("ai_supply_requested", Kind.U8);
+        ecs.register("ai_lane_cursor", Kind.I, 1, 0);
+        // the route this mission handed the driver (`world.routes`), and its
+        // generation: a detour or a plan that comes back late names an older one and
+        // is dropped at the door
+        ecs.register("ai_route_id", Kind.I, 1, -1);
+        ecs.register("ai_route_seq", Kind.I, 1, 0);
+        ecs.register("ai_pub_seq", Kind.I, 1, 0);         // the generation the driver was last handed
+        ecs.register("ai_plan_retry", Kind.F);           // s before a failed plan is tried again
+        // the far-range manoeuvre (`Systems/AI/Behaviors/AiManeuver.cs`): its own
+        // phase of the weave, the seconds and metres of the current progress window,
+        // and whether it is switched on at all
+        ecs.register("ai_man_phase", Kind.F);
+        ecs.register("ai_man_win", Kind.F);
+        ecs.register("ai_man_best", Kind.F);
+        ecs.register("ai_man_on", Kind.U8);
 
         // ---- what a crew is looking at -----------------------------------
         // ---- the sight head ----------------------------------------------
@@ -386,11 +456,30 @@ public static class Components
         "path_i", "lane", "flags",
         "ai_cover", "ai_threat", "ai_goal",
         "nav_route", "nav_x", "nav_z", "nav_speed",
+        "arr_route", "arr_leg", "arr_x", "arr_z", "arr_skip",
     };
 
     /// <summary>The extra pair of pools a modular hull (the mech) carries, added
     /// by the factory when the type declares the `arms` tag.</summary>
     public static readonly string[] ARM_COMPS = { "arm_hp", "arm_hpmax" };
+
+    /// <summary>What an *AI mech* carries on top of its crew: the mission in its own
+    /// components (`Systems/AI/Tasks/`, `Systems/AI/Supply/`).  Only a mech: a
+    /// carrier and a rifleman keep the lane behaviour they have always had, and a
+    /// pilot's machine is not a mission at all.  The task systems query this set, so
+    /// "which hulls have tasks" is a query and not a per-row test.</summary>
+    public static readonly string[] AI_TASK_COMPS =
+    {
+        "ai_task_id", "ai_task_kind", "ai_task_phase", "ai_task_flags",
+        "ai_task_town", "ai_task_x", "ai_task_z", "ai_task_progress", "ai_task_limit",
+        "ai_next_kind", "ai_next_town", "ai_next_x", "ai_next_z",
+        "ai_next_progress", "ai_next_limit",
+        "ai_q_count", "ai_q_kind", "ai_q_town", "ai_q_x", "ai_q_z",
+        "ai_q_progress", "ai_q_limit", "ai_q_flags",
+        "ai_supply_requested", "ai_lane_cursor",
+        "ai_route_id", "ai_route_seq", "ai_pub_seq", "ai_plan_retry",
+        "ai_man_phase", "ai_man_win", "ai_man_best", "ai_man_on",
+    };
 
     public static readonly string[] CIV_COMPS = Cat(UNIT_COMPS, "home_x", "home_z");
 

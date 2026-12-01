@@ -1,12 +1,16 @@
-// The mech's gun: a sight on the roof, and arms that climb after it.
+// The fire slot: the one writer of an AI mech's sight, elevation and trigger.
 //
-// The crew lays the *sight* on the intercept and `Systems/Gunnery.cs` swings the
-// hull and the arms after it at their own rates, so the trigger here waits for the
-// *bore*: a hull still coming round (or an arm still climbing) would otherwise hose
-// the dirt.  That is why this file never writes `yaw` / `pitch` - the machine is
-// already doing it - and why the elevation is held at the mount's stop instead of
-// being driven against it for ever: a shot the mounts cannot elevate to is one the
-// crew does not take.
+// A mech has two muzzles 2.86 m apart and one hull, so the ground fight and the
+// missile alarm cannot become two independent trigger writers - what is parallel is
+// the *evaluation* (the alarm, the ground fire control, the policy) and never the
+// commit.  This system is the commit: it picks the intercept when the alarm has one,
+// otherwise the ground target, lays the sight on the master arm's intercept point,
+// and lets `Engage.trigger` decide whether the bores are inside their own gates.
+//
+// It is also where the wrench stops the guns: a hull servicing (`WorkGate`) writes a
+// dead trigger and keeps its sight, exactly as a pilot waiting out his rearm does.
+// The intercept is dropped with the ground shot - the machine is not firing at
+// anything while it is being loaded.
 
 namespace Mech.Server.Systems.AI;
 
@@ -20,7 +24,7 @@ public sealed class MechColumns : CrewColumns
     public override string[] Names => mech_names;
 }
 
-public static class EngageMech
+public static class AiFire
 {
     public static void run(World world, float dt)
     {
@@ -29,7 +33,9 @@ public static class EngageMech
             var c = new MechColumns(g);
             foreach (var r in c)
             {
-                // one writer for this platform's trigger, whichever job it is
+                // one writer for this platform's trigger, whichever job it is - and
+                // none at all at the wrench
+                if (WorkGate.busy(world, r.eid)) { r.trigger = 0; continue; }
                 if (r.cover != 0) { intercept(world, c, r); continue; }
                 // nothing in hand and nothing remembered: nothing to shoot at
                 if (!r.has_belief) { r.trigger = 0; continue; }

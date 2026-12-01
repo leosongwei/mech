@@ -121,6 +121,7 @@ mkdir -p /tmp/tmux-$(id -u) && chmod 700 /tmp/tmux-$(id -u)
 | `--check terrain` | 面片坡度、兵线可通行性、采样开销 |
 | `--check nav` | 导航网格：区域、剖面、长距离规划、兵线 |
 | `--check stuck` | 战斗是否持续推进、是否有实体受困 |
+| `--check supply` | 任务队列、补给阈值与状态机（脚本化机甲、逐条规则） |
 | `--check diag --minutes 2` | 若干 AI 机体的行为诊断 |
 | `--check net --minutes 30 --from 8` | 一名玩家的线路流量，按分钟统计 |
 | `--check tiers --minutes 14 --from 8` | 备选快照档位的开销 |
@@ -160,17 +161,20 @@ Core/       Defs.cs（类型、武器、常量）   World.cs（玩家、tick、�
 Net/        Netcode.cs（帧、快照、meta）   Server.cs（websocket + 主循环）
             KillStream.cs（独立线路上的击杀播报）
 Systems/    每系统一个文件，`run(world, dt)`
-  Rearm PlayerInput Munitions Gunnery Locking Smoke Weapons Unstick
-  Movement/{Foot,Vehicle,Mech/{Steer,Thrust,Slope,Drag,Ground},Support/{Drive,Integrate}}
+  Rearm PlayerInput Gunnery Locking Smoke Weapons Unstick
+  Movement/{Foot,Vehicle,Mech/{Steer,CrewDrive,Thrust,Slope,Drag,Ground},Support/{Drive,Integrate}}
   Sweep Beams FirstHit Impact Blasts Mortality Economy Debris Sight Smoke Seeker
   Sight/{Columns,Head,Scan,Slew,Link,Tags}   # 观瞄头：机组与制导弹药共用
   Flights/{Flights,Columns,Expire,Airframe,Look,Saclos,Top,Drone,Ballistic}
-  AI/{Sense,Threats,Intercept,Engage*,Wander}  AI/Strategies/{Front,Raid}
-  AI/Support/{Tags,Crew,Policy,Engage,ThreatTable,Pipeline}  AI/Nav/{NavMesh,NavWalk,NavRegion,NavQuery,Paths}
+  AI/{Sense,Threats,Intercept,Engage*,Wander}  AI/Strategies/Raid
+  AI/Support/{Tags,Crew,Policy,Engage,ThreatTable,Pipeline,WorkGate}
+  AI/Tasks/{Tags,AiTaskQueue,AiTaskExecute,AiTaskFront,AiTaskRaid}
+  AI/Supply/{AiSupplyPolicy,AiSupply}  AI/Nav/{NavMesh,NavWalk,NavRegion,NavQuery,Paths,AiPlan,AiNavigate}
+  AI/Behaviors/{AiObserve,AiMove,AiLane,AiFire,AiDisperse,AiManeuver}
   Support/KillFeed.cs          # 玩家读到的一行——谁以何种武器从多远击杀了谁
 Modes/      Mode.cs  Modes.cs  Battle/（Waves）  Range/
 Harness/    Check BeamCheck AirframeCheck InterceptCheck FcsCheck NetCheck Tiers StuckCheck
-            DriveCheck TerrainCheck NavCheck DroneCheck GazeCheck DatalinkCheck
+            DriveCheck TerrainCheck NavCheck DroneCheck GazeCheck DatalinkCheck SupplyCheck
 tests/      cases/*.json  frontend/（node:test）  backend/（控制台运行器）  compare.mjs
 frontend/   src/{core,net,map,audio,render,scene,hud,fx,input,app}（四层，单向依赖）
 assets/     编译后的客户端（已 gitignore）
@@ -181,8 +185,11 @@ tools/      gun_report.py  saclos_motor.py  smoke_lock_test.js
 
 ```
 rearm, player_input,            # 购买的作业倒计时；输入转化为意图
-mode pre-systems                # battle：AI 乘员、游荡弹药的发射
+mode pre-systems                # battle：派队时钟，随后 AI 块
                                 # 机组的观瞄链：link, watch, slew.hull, sense
+                                # 任务层：策略入队, 队列弹队, 到达与路线, 规划, 执行, 补给
+                                # 行为槽：observe, maneuver, move, lane, paths,
+                                #         fire/engage*, disperse, wander
 gunnery, locking, smoke, weapons,   # 机器随意图转动，随后开火
 unstick, movement,                  # 受困机体先被移离，随后各驾驶员驱动
 sweep.spheres, beams, expire,       # 本 tick 的命中球、激光、电池到期
@@ -211,6 +218,10 @@ mode post-systems               # battle：波次
 | `yaw`、`pitch` | `Gunnery` | 已瞄准的火炮；车体与炮臂随视线转动 |
 | `hp` | `Combat.apply`（及 `Shop` 的维修） | 任何系统均可读，但以其所在 tick 阶段为准 |
 | `first_hit_record` | 各飞行系统（重新置位）与各碰撞系统（`if t < first_hit_t`） | 仅 `Impact` 读取 |
+| `ai_task_*` / `ai_q_*` | `Tasks/`（策略入队、`AiTaskQueue` 弹队、`AiTaskExecute` 推进、`AiSupply` 推进补给） | 机甲的任务与队列；决策全部在组件里，不按 eid 建表 |
+| `arr_*` | 驱动器（`Drive` 的到达记录），`AiNavigate` 读后清除 | 本 tick 真实走到的路点；跳过（`arr_skip`）不算到达 |
+| `ai_route_id` / `ai_route_seq` | `AiPlan` 写、`AiMove` 交付给 `nav_*` | 任务交出的路线及其代次；代次不符的规划与绕行一律丢弃 |
+| `work_remaining_time` | `Rearm`（玩家的工单）或 `AiSupply`（机组的补给） | `WorkGate` 的唯一判据：>0 时不能动、不能开火、不能发射 |
 | `ai_tgt` | `AI/Sense` | 乘员的信念目标；乘员火炮一律瞄准它，而非 `pos` |
 | `ai_src` | `AI/Sense` | 该信念由谁刷成真身（本方视线或数据链）；决定哪条臂可以开火 |
 | snapshot、meta | `Netcode` | 客户端；客户端只做插值，从不做模拟 |

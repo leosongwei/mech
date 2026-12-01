@@ -29,14 +29,16 @@ public static class AiTags
     public const string RAID = "raider";          // ...on a raiding party's own route
 }
 
-/// <summary>The one state word every policy writes (`ai_state`) and the only
-/// vocabulary there is.  A mission reads and writes its own subset of it: the lane
-/// policy drives ADVANCE / ENGAGE / SUPPRESS, a raiding party ADVANCE (marching) /
-/// ASSAULT (standing in the ring) / HOLD (keeping it).
+/// <summary>The one *posture* word (`ai_state`), and the only vocabulary a driver
+/// reads.  It is written in one place - `Systems/AI/Behaviors/AiMove.cs` - because
+/// it is the answer to "how is this machine moving this tick": walking the lane
+/// (ADVANCE), standing to work a target it can see (ENGAGE), standing and hosing the
+/// point it last saw one at (SUPPRESS), or holding a ring it has taken (ASSAULT /
+/// HOLD).
 ///
-/// The states at the end are the ones this scaffold is *for* - the hooks are the
-/// policy's `decide` and nothing else, and they are named here so a new tactic has
-/// one word to claim rather than a new component.</summary>
+/// What a hull is *doing* is a different question and lives in different components
+/// (`Systems/AI/Tasks/Tags.cs`): the task layer owns `ai_task_kind` / `ai_task_phase`,
+/// and a mission phase never has to share a byte with a speed.</summary>
 public static class AiState
 {
     public const byte ADVANCE = 0;      // follow the route the mission chose
@@ -44,11 +46,4 @@ public static class AiState
     public const byte HOLD = 2;         // the town is ours: stay and keep it
     public const byte ENGAGE = 3;       // a target is in sight: work it
     public const byte SUPPRESS = 4;     // lost it: keep firing at where it was
-
-    // not implemented yet: a policy case and an intent, nothing else (see
-    // `Systems/AI/Strategies/Front.cs`)
-    public const byte ATTACK_FLANK = 5;
-    public const byte CAPTURE = 6;
-    public const byte WITHDRAW = 7;
-    public const byte RESUPPLY = 8;
 }

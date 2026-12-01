@@ -9,6 +9,21 @@
 //
 // Driving is not in here.  A crew writes an intent; `Systems/Movement/` turns it
 // into wheels, legs and a position, in the shared part of the pipeline.
+//
+// The mission half is five stages, in this order and for these reasons:
+//
+//   1. **policies** (`AiTaskFront`, `AiTaskRaid`, `AiSupplyPolicy`) queue work.  They
+//      read the world of last tick - the town `Waves` wrote, the arrival the driver
+//      reported - and they write no task state, only queue records;
+//   2. **the queue** retires a finished task and fills an empty slot from the head,
+//      so a hull that finished a way point this tick starts the next one in the same
+//      tick;
+//   3. **the navigator** reads the driver's arrival record and validates the route,
+//      then **the planner** makes the route the task now needs;
+//   4. **the executor** advances the phase and writes the verdict - and the supply
+//      its own four phases;
+//   5. **the behaviours** read the phase and submit: gaze, `nav_*`, sight and trigger,
+//      the launcher.  Each of them is the only writer of its own final components.
 
 namespace Mech.Server.Systems.AI;
 
@@ -42,11 +57,36 @@ public static class Pipeline
     /// tick dump names it instead of a compiler-generated closure.</summary>
     private static void link_step(World world, float dt) => Link.run(world);
 
+    /// <summary>The mission in five stages, for every mech that has one.</summary>
+    private static void missions(List<Action<World, float>> into)
+    {
+        into.Add(AiTaskFront.run);    // the lane: queue the next way point
+        into.Add(AiTaskRaid.run);     // the parties: choose the weak spot, queue the town
+        into.Add(AiSupplyPolicy.run); // hurt or low: latch a supply and queue it
+        into.Add(AiTaskQueue.run);    // retire what is finished, pop the head
+        into.Add(AiNavigate.run);     // the driver's arrival, and a route that still exists
+        into.Add(AiPlan.run);         // the route this task needs
+        into.Add(AiTaskExecute.run);  // advance the phase, write the verdict
+        into.Add(AiSupply.run);       // the way back, and the ten seconds at the wrench
+    }
+
+    /// <summary>The four behaviour slots plus the posture that feeds them.  Each is
+    /// the only writer of its own components: `AiMove` of `nav_*`, `AiFire` of
+    /// `sight_*` / `trigger`, `AiDisperse` of the loitering tubes, `AiObserve` of a
+    /// mission's interest in the wheel, `AiManeuver` of the weave's own phase.</summary>
+    private static void behaviors(List<Action<World, float>> into)
+    {
+        into.Add(AiObserve.run);
+        into.Add(AiManeuver.run);
+        into.Add(AiMove.run);        // a mech: the task's posture
+        into.Add(AiLane.run);        // a carrier or a man: the lane, unchanged
+    }
+
     /// <summary>The guns, one platform each: the only writer of that platform's
     /// trigger, whether it is aimed at a hull or at a missile.</summary>
     private static void engage(List<Action<World, float>> into)
     {
-        into.Add(EngageMech.run);
+        into.Add(AiFire.run);
         into.Add(EngageVehicle.run);
         into.Add(EngageFoot.run);
     }
@@ -56,10 +96,11 @@ public static class Pipeline
     {
         var into = new List<Action<World, float>>();
         sense(into);
-        into.Add(Front.run);        // the lane's state machine
-        into.Add(Raid.run);         // the raiding parties: their own routes and mission
+        missions(into);
+        behaviors(into);
         into.Add(Paths.run);        // a hull that has run out of road: the facet navmesh
         engage(into);
+        into.Add(AiDisperse.run);   // the loitering tubes, after the gun has had its say
         into.Add(Wander.run);       // civilians
         return into;
     }
@@ -71,9 +112,11 @@ public static class Pipeline
     {
         var into = new List<Action<World, float>>();
         sense(into);
-        into.Add(Front.run);
+        missions(into);
+        behaviors(into);
         into.Add(Paths.run);
         engage(into);
+        into.Add(AiDisperse.run);
         into.Add(Wander.run);
         return into;
     }
@@ -84,7 +127,7 @@ public static class Pipeline
     {
         var into = new List<Action<World, float>>();
         sense(into);
-        into.Add(EngageMech.run);
+        into.Add(AiFire.run);
         into.Add(EngageVehicle.run);
         return into;
     }

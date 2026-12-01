@@ -264,6 +264,95 @@ public static class Check
                           + $"units={units} proj={proj} raiders={world.raiders().Length} "
                           + $"towns={owned}/{world.towns.Count} contested={contested} "
                           + $"winner={world.winner} | {money}");
+        Console.WriteLine("  tasks: " + tasks(world));
+        int held = 0, armed = 0, seeing = 0;
+        var ee = world.ecs;
+        foreach (var eid in world.units())
+        {
+            if (!ee.has(eid, "target")) continue;
+            if (ee.iv("target")[eid] >= 0) held++;
+            if (ee.uv("trigger")[eid] != 0) armed++;
+            if (ee.has(eid, "ai_tgt") && ee.fv("ai_tgt").get(eid, 6) <= 0f
+                && ee.fv("ai_tgt").get(eid, 7) > 0.5f) seeing++;
+        }
+        int weaving = 0;
+        foreach (var eid in world.units())
+            if (ee.has(eid, "ai_man_on") && ee.uv("ai_man_on")[eid] != 0) weaving++;
+        Console.WriteLine($"  eyes: target={held} firing={armed} seeing={seeing} weaving={weaving}");
+    }
+
+    /// <summary>What the mechs' missions are doing this tick, by kind and phase.
+    ///
+    /// One line, and the only reading that says whether the mission layer is running
+    /// the battle or standing still: a hull in `PLAN` for a long time is a planner
+    /// that cannot find a route, one in `SUPPLY` is a hull that is not fighting, and
+    /// a great many in `ADVANCE_LEG` is a lane doing its job.
+    /// </summary>
+    private static string tasks(World world)
+    {
+        var counts = new SortedDictionary<string, int>();
+        int hulls = 0, done = 0;
+        foreach (var eid in world.units())
+        {
+            var e = world.ecs;
+            if (!e.has(eid, "ai_task_kind")) continue;
+            hulls++;
+            int row = e.row_of(eid);
+            var arch = e.arch_of(eid)!;
+            byte kind = arch.get_u8("ai_task_kind", row);
+            byte phase = arch.get_u8("ai_task_phase", row);
+            byte flags = arch.get_u8("ai_task_flags", row);
+            byte q = arch.get_u8("ai_q_count", row);
+            if ((flags & Mech.Server.Systems.AI.TaskFlag.DONE) != 0) done++;
+            string k = kind switch
+            {
+                Mech.Server.Systems.AI.TaskKind.NONE => "none",
+                Mech.Server.Systems.AI.TaskKind.ADVANCE_LEG => "leg",
+                Mech.Server.Systems.AI.TaskKind.CAPTURE_TOWN => "capture",
+                Mech.Server.Systems.AI.TaskKind.RELEASE_LOITER_ALL => "loiter",
+                Mech.Server.Systems.AI.TaskKind.SUPPLY => "supply",
+                _ => "?",
+            };
+            string p = phase switch
+            {
+                Mech.Server.Systems.AI.TaskPhase.IDLE => "idle",
+                Mech.Server.Systems.AI.TaskPhase.PLAN => "plan",
+                Mech.Server.Systems.AI.TaskPhase.MOVE => "move",
+                Mech.Server.Systems.AI.TaskPhase.CAPTURING => "ring",
+                Mech.Server.Systems.AI.TaskPhase.HOLDING => "hold",
+                Mech.Server.Systems.AI.TaskPhase.RELEASING => "launch",
+                Mech.Server.Systems.AI.TaskPhase.SELECT => "select",
+                Mech.Server.Systems.AI.TaskPhase.PLAN_RETURN => "return-plan",
+                Mech.Server.Systems.AI.TaskPhase.RETURNING => "return",
+                Mech.Server.Systems.AI.TaskPhase.SERVICING => "service",
+                _ => "?",
+            };
+            string key = $"{k}/{p}" + (q > 0 ? $"+{q}" : "");
+            counts[key] = counts.TryGetValue(key, out int c0) ? c0 + 1 : 1;
+        }
+        var supply = new List<string>();
+        foreach (var eid in world.units())
+        {
+            var e = world.ecs;
+            if (!e.has(eid, "ai_task_kind")) continue;
+            int row = e.row_of(eid);
+            var arch = e.arch_of(eid)!;
+            if (arch.get_u8("ai_task_kind", row) != Mech.Server.Systems.AI.TaskKind.SUPPLY) continue;
+            var p = e.fv("pos").get3(eid);
+            float tx = arch.get_f("ai_task_x", row), tz = arch.get_f("ai_task_z", row);
+            byte tw = arch.get_u8("ai_task_town", row);
+            var (cx, cz) = tw == 255 || tw >= world.towns.Count
+                ? world.terrain.bases[arch.get_u8("faction", row)]
+                : (world.towns[tw].x, world.towns[tw].z);
+            supply.Add($"{Mech.Server.Systems.AI.TaskPhaseName.of(arch.get_u8("ai_task_phase", row))}"
+                       + $"@d{MathUtil.dist2d(p.x, p.z, tx, tz):0} town{tw}"
+                       + $"/c{MathUtil.dist2d(p.x, p.z, cx, cz):0}"
+                       + $"/r{arch.get_i("ai_route_id", row)}"
+                       + $"/s{arch.get_f("nav_speed", row):0}");
+        }
+        return $"[{hulls} mechs, {done} finished] "
+               + string.Join(" ", counts.Select(kv => $"{kv.Key}={kv.Value}"))
+               + (supply.Count > 0 ? " | supply: " + string.Join(" ", supply) : "");
     }
 
     private static void census(World world)
@@ -274,6 +363,9 @@ public static class Check
             int et = world.ecs.uv("etype")[eid];
             byType[et] = byType.TryGetValue(et, out int c) ? c + 1 : 1;
         }
+        Console.WriteLine($"supply funnel: latched={Mech.Server.Systems.AI.AiSupply.latched} "
+                          + $"serving={Mech.Server.Systems.AI.AiSupply.served} "
+                          + $"completed={Mech.Server.Systems.AI.AiSupply.completed}");
         Console.WriteLine("census (etype: n): " + string.Join(", ", byType.Select(kv => $"{kv.Key}:{kv.Value}")));
         Console.WriteLine($"entities={world.ecs._high - 0} alive archetypes={world.ecs.archetypes.Count}");
     }

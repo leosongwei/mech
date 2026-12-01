@@ -836,9 +836,13 @@ public static class DroneCheck
 
     /// <summary>Was this plan position against the wall: inside the map, but closer to one
     /// of its edges than a loiter circle is wide.</summary>
+    /// <summary>Did the map take this round: was the last place it was alive at the
+    /// boundary?  Measured against the edge itself and not a generous band inside it - a
+    /// round that goes into the ground a hundred metres short of a hull that happens to
+    /// stand near the border died of its dive, not of the map.</summary>
     private static bool _at_edge(World world, Vec3 p)
     {
-        const float M = 2f * Defs.DRONE_ORBIT_R;
+        const float M = 5f;
         return p.x <= M || p.z <= M
             || p.x >= world.terrain.w * Terrain.TILE - M
             || p.z >= world.terrain.d * Terrain.TILE - M;

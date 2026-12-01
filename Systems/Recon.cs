@@ -30,10 +30,14 @@
 //
 // It carries no branch on kind: the query names `drone`.
 
+using Microsoft.Extensions.Logging;
+
 namespace Mech.Server.Systems;
 
 public static class Recon
 {
+    private static readonly ILogger log = MechLog.get("mech.munition");
+
     /// <summary>The rounds that search for themselves: a loitering munition.</summary>
     public static readonly string[] OnRecon =
         Components.Cat(SeekerColumns.OnSeeker, "orbit", "drone");
@@ -54,7 +58,7 @@ public static class Recon
             {
                 if (!Flights.flying(c.hit_t[i])) continue;
                 if (c.target[i] >= 0) { _follow(world, c, orbit, act, i); continue; }
-                if (c.has_mem(i)) _recentre(c, orbit, i);
+                if (c.has_mem(i)) _recentre(world, c, orbit, i);
                 _report(world, c, s, i);
             }
         }
@@ -76,9 +80,12 @@ public static class Recon
 
     /// <summary>The hull is gone: circle the spot it was last believed to be on, and
     /// forget it, so the head goes back to sweeping.</summary>
-    private static void _recentre(SeekerColumns c, float[] orbit, int i)
+    private static void _recentre(World world, SeekerColumns c, float[] orbit, int i)
     {
         var mem = c.mem_at(i);
+        if (log.IsEnabled(LogLevel.Debug))
+            log.LogDebug("munition {pid} has no hull any more: circling the place it was"
+                         + " last seen, ({x:0},{z:0})", c.ids[i], mem.x, mem.z);
         orbit[i * 3] = mem.x;
         orbit[i * 3 + 1] = 0f;
         orbit[i * 3 + 2] = mem.z;

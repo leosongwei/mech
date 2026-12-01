@@ -219,6 +219,20 @@ public static class Datalink
 
     private static readonly List<int> _dead = new();
 
+    /// <summary>The entity behind a row is gone: drop the row now.
+    ///
+    /// The table is keyed by id and nothing else, and the ECS hands the id of whatever just
+    /// died straight to the next thing created - the burst, the wreck, the next spawn
+    /// (`Ecs._alloc` pops a stack, "the id a corpse just left").  A row left to be collected
+    /// by the next tick's `is_alive` check would therefore be describing a burst, at the
+    /// dead hull's last place, for as long as the side's memory lasts: a contact with no
+    /// hull behind it that `Targeting` would keep sending rounds at.  So death forgets the
+    /// row, in both tables, in the same breath.</summary>
+    public static void forget(World world, int eid)
+    {
+        foreach (var side in world.links) side.forget(eid);
+    }
+
     public static bool missile_known(World world, int faction, int projectile) =>
         faction >= 0 && faction < world.links.Length
         && world.links[faction].get(projectile) is { kind: LinkKind.missile };

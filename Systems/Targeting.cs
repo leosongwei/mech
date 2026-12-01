@@ -53,6 +53,11 @@ public static class Targeting
     {
         var e = world.ecs;
         var rounds = world.projectiles();
+        // once a second, the picture in numbers: how many hulls of each side are actually
+        // alive, how many rows each table holds, and how many of those rows have no hull
+        // behind them any more - a row is keyed by an id and the ECS hands that id out again
+        // (`Ecs._alloc`), so a leftover is what "targets everywhere" looks like from inside
+        if (log.IsEnabled(LogLevel.Debug) && world.tick % 30 == 0) _census(world, rounds);
         for (int f = 0; f < world.links.Length; f++)
         {
             var link = world.links[f];
@@ -81,6 +86,8 @@ public static class Targeting
                     _pairs.Add((d, pid, tid));
                 }
             }
+            if (log.IsEnabled(LogLevel.Debug) && world.tick % 30 == 0)
+                _trace(world, f, link, rounds);
             if (_pairs.Count == 0) continue;
             // nearest pair first, and the ids break the ties: two runs of the same world
             // answer the same way whatever order the table was filled in
@@ -113,6 +120,103 @@ public static class Targeting
                          + " {n} on it)", pid, tid,
                          MathUtil.dist2d(e.fv("pos").get3(pid).x, e.fv("pos").get3(pid).z,
                                          row.pos.x, row.pos.z), row.drones.Count);
+    }
+
+    /// <summary>One line a second: the hulls, the rows and the rounds, side by side.</summary>
+    private static void _census(World world, int[] rounds)
+    {
+        var e = world.ecs;
+        var apc = new int[world.links.Length];
+        var mech = new int[world.links.Length];
+        foreach (var g in e.groups("combat", "etype", "faction"))
+        {
+            var et = g.u8("etype");
+            var fac = g.u8("faction");
+            for (int k = 0; k < g.n; k++)
+            {
+                if (fac[k] >= apc.Length) continue;
+                if (et[k] == Defs.ETYPE_APC) apc[fac[k]]++;
+                else if (et[k] == Defs.ETYPE_MECH) mech[fac[k]]++;
+            }
+        }
+        int idle = 0, hunting = 0;
+        foreach (int pid in rounds)
+        {
+            if (!e.is_alive(pid) || e.uv("proj_kind")[pid] != Defs.PROJ_DRONE) continue;
+            if (!Flights.flying(e.fv("first_hit_t")[pid])) continue;
+            if (e.iv("target")[pid] >= 0) hunting++;
+            else idle++;
+        }
+        var side = new System.Text.StringBuilder();
+        for (int f = 0; f < world.links.Length; f++)
+        {
+            int rows = 0, current = 0, ghost = 0;
+            foreach (var (eid, row) in world.links[f].rows)
+            {
+                if (!row.is_hull) continue;
+                rows++;
+                if (row.stale <= Datalink.CURRENT) current++;
+                if (!e.has(eid, "etype")) ghost++;
+            }
+            side.Append($" | hull f{f}: apc={apc[f]} mech={mech[f]}"
+                        + $" | table f{f}: rows={rows} current={current}"
+                        + $" no-hull-behind={ghost}");
+        }
+        log.LogDebug("census t={t:0.0}: munitions hunting={hunting} idle={idle}{sides}",
+                     world.time, hunting, idle, side.ToString());
+    }
+
+    /// <summary>One line a second naming every round that is up there with nothing to do,
+    /// what it is circling, the nearest contact on the side's table, and why it was not sent
+    /// there - past `REACH`, or that contact already has its two.  DEBUG only: a battle has
+    /// a hundred rounds in the air and this is a diagnostic, not an event.</summary>
+    private static void _trace(World world, int faction, LinkTable link, int[] rounds)
+    {
+        var e = world.ecs;
+        int hulls = 0, room = 0;
+        foreach (var (_, row) in link.rows)
+        {
+            if (!row.is_hull) continue;
+            hulls++;
+            if (row.drones.Count < PER_TARGET) room++;
+        }
+        var free = new List<int>();
+        foreach (int pid in rounds)
+        {
+            if (!e.is_alive(pid) || e.uv("faction")[pid] != faction) continue;
+            if (e.uv("proj_kind")[pid] != Defs.PROJ_DRONE) continue;
+            if (!Flights.flying(e.fv("first_hit_t")[pid])) continue;
+            if (e.iv("target")[pid] >= 0) continue;
+            free.Add(pid);
+        }
+        if (free.Count == 0) return;
+        log.LogDebug("targeting f{f}: {hulls} contacts, {room} with room, {n} rounds idle",
+                     faction, hulls, room, free.Count);
+        foreach (int pid in free)
+        {
+            var p = e.fv("pos").get3(pid);
+            var a = e.fv("orbit_act").get3(pid);
+            int best = -1;
+            float best_d = float.MaxValue;
+            foreach (var (tid, hull) in link.rows)
+            {
+                if (!hull.is_hull) continue;
+                float d = MathUtil.dist2d(p.x, p.z, hull.pos.x, hull.pos.z);
+                if (d >= best_d) continue;
+                best_d = d;
+                best = tid;
+            }
+            string why = best < 0
+                ? "nothing on the table at all"
+                : best_d > REACH
+                    ? $"past REACH: #{best} at {best_d:0} m"
+                    : link.get(best) is { } row && row.drones.Count >= PER_TARGET
+                        ? $"#{best} already has {row.drones.Count}"
+                        : $"assignable to #{best} ({best_d:0} m)";
+            log.LogDebug("  munition {pid} at ({x:0},{z:0}) circling ({ax:0},{az:0})"
+                         + " age {age:0} s: {why}", pid, p.x, p.z, a.x, a.z,
+                         e.fv("proj_age").get(pid, 0), why);
+        }
     }
 
     /// <summary>Drop the rounds this contact no longer has: dead, or pointed at something

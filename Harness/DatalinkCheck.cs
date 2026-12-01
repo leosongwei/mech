@@ -182,6 +182,7 @@ public static class DatalinkCheck
         Volley(ref bad);
         Assign(ref bad);
         Memory(ref bad);
+        Reuse(ref bad);
 
         e.validate();
         return bad == 0 ? 0 : 1;
@@ -606,6 +607,60 @@ public static class DatalinkCheck
                          + $" last seen {at_last_place}, not in the 3D snapshot"
                          + $" {off_snapshot}, off the map once forgotten {gone}",
              on_map && at_last_place && off_snapshot && gone, ref bad);
+        e.validate();
+    }
+
+    /// <summary>A hull dies and something else takes its id in the same tick.
+    ///
+    /// The table is keyed by id and nothing else, and `Ecs._alloc` pops a stack: the id of
+    /// whatever just died is the next one handed out - the burst first, then the wreck, then
+    /// whatever spawns next.  A row collected by the next tick's `is_alive` check would be
+    /// describing that burst, at the dead hull's last place, for the whole of
+    /// `Datalink.MEMORY`: a contact with no hull behind it that the assignment would keep
+    /// sending rounds at.  So death forgets the row, and what the row said about a hull must
+    /// not survive into whatever answers to that id next.
+    /// </summary>
+    private static void Reuse(ref int bad)
+    {
+        var world = new World(7, "range");
+        world.systems.Remove(Modes.Range.Targets.run);
+        world.systems.Remove(Modes.Range.Interceptor.run);
+        var e = world.ecs;
+        Clean(world);
+        var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
+        int observer = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+                                        weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        int hull = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 700f, sz,
+                                    weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        Aim(world, observer, hull);
+        world.update(DT);
+        var before = Datalink.remember(world, Defs.FACTION_RED, hull);
+        bool on_link = before is not null && Datalink.known(world, Defs.FACTION_RED, hull);
+        // a round on it, so the row has something in its list to lose
+        int round = _drone(world, sx + 700f - 2000f, sz, hull);
+        for (int t = 0; t < 3; t++) world.update(DT);
+        bool assigned = e.iv("target")[round] == hull;
+        // killed by damage, so `Mortality` is the hand that ends it - the only hand that
+        // ends a hull in the game
+        e.fv("hp")[hull] = 0f;
+        world.update(DT);
+        // the id is alive again, and it is not the hull any more
+        bool reused = e.is_alive(hull) && !e.has(hull, "etype");
+        bool forgotten = Datalink.remember(world, Defs.FACTION_RED, hull) is null
+                         && !Datalink.known(world, Defs.FACTION_RED, hull);
+        bool no_contact = !HasContact(Netcode.contacts_bytes(world, Defs.FACTION_RED),
+                                      Defs.ETYPE_APC, Defs.FACTION_BLUE, stale: null);
+        // ...and a hull spawned behind the observer is not on the picture until somebody
+        // looks at it: a dead id's row is not a hole the next spawn falls into
+        int next = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx - 900f, sz,
+                                    weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        world.update(DT);
+        bool fresh = Datalink.remember(world, Defs.FACTION_RED, next) is not null;
+        Line("link-reuse", $"on the link {on_link}, sent {assigned}, id taken by the wreck"
+                           + $" {reused}, row forgotten {forgotten}, off the contacts"
+                           + $" {no_contact}, a hull of that id again asks for a look"
+                           + $" {!fresh}",
+             on_link && assigned && reused && forgotten && no_contact && !fresh, ref bad);
         e.validate();
     }
 

@@ -75,6 +75,12 @@ if (check is not null)
         "diag" => Mech.Server.Harness.Check.diag(minutes),
         "stuck" => Mech.Server.Harness.StuckCheck.run(minutes),
         "supply" => Mech.Server.Harness.SupplyCheck.run(),
+        "mapdump" => Mech.Server.Harness.SupplyTrace.dump_map(
+            int.TryParse(Environment.GetEnvironmentVariable("MECH_SEED"), out int ms) ? ms : 11,
+            Environment.GetEnvironmentVariable("MECH_TRACE_DIR") ?? "/tmp/supplytrace"),
+        "supplytrace" => Mech.Server.Harness.SupplyTrace.run(minutes,
+            int.TryParse(Environment.GetEnvironmentVariable("MECH_SEED"), out int sd) ? sd : 11,
+            Environment.GetEnvironmentVariable("MECH_TRACE_DIR") ?? "/tmp/supplytrace"),
         "beam" => Mech.Server.Harness.BeamCheck.run(),
         "airframe" => Mech.Server.Harness.AirframeCheck.run(),
         "drone" => Mech.Server.Harness.DroneCheck.run(),

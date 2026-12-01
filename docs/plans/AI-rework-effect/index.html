@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>AI 补给路径实测（1.49.0）</title>
+<style>
+  :root { color-scheme: light; }
+  body { font: 14px/1.55 -apple-system, "Segoe UI", "Noto Sans CJK SC", sans-serif;
+         margin: 0 auto; max-width: 1180px; padding: 28px 20px 80px; color: #1d1d1f;
+         background: #fafaf8; }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  h2 { font-size: 17px; margin: 34px 0 10px; padding-bottom: 5px;
+        border-bottom: 1px solid #e2e0dc; }
+  p.lead { color: #55524d; margin: 0 0 18px; }
+  table { border-collapse: collapse; font-size: 13px; margin: 8px 0 18px; }
+  th, td { border: 1px solid #e2e0dc; padding: 4px 12px; text-align: left; }
+  th { background: #f1efe9; font-weight: 600; }
+  td.completed { color: #2e8b3d; }
+  td.died { color: #c0392b; }
+  td.running { color: #b8770a; }
+  .legend { display: flex; gap: 22px; flex-wrap: wrap; font-size: 13px; margin: 6px 0 4px; }
+  .legend span::before { content: ""; display: inline-block; width: 22px; height: 3px;
+                          vertical-align: middle; margin-right: 7px; }
+  .k-return::before { background: #1f6fd0; }
+  .k-serve::before { background: #e07b00; }
+  .k-start::before { background: #2e8b3d; }
+  .k-died::before { background: #c0392b; }
+  .k-plan::before { background: #8a8a8a; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(430px, 1fr));
+           gap: 22px; margin-top: 12px; }
+  figure { margin: 0; background: white; border: 1px solid #e2e0dc; border-radius: 8px;
+            padding: 10px; }
+  figure img { width: 100%; height: auto; display: block; border-radius: 4px; }
+  figcaption { font-size: 12px; color: #3d3a36; margin-top: 8px; }
+  .arms { font-family: ui-monospace, monospace; color: #55524d; }
+  ul { margin: 8px 0 18px 20px; }
+  code { font-family: ui-monospace, monospace; font-size: 12.5px; background: #f1efe9;
+          padding: 1px 5px; border-radius: 3px; }
+</style>
+
+<h1>AI 补给路径实测</h1>
+<p class="lead">1.49.0 的机甲任务层：低弹或受损的机甲开回后方，站 10 s，补满再出来。
+数据来自 <code>--check supplytrace</code> 在 6 个种子的真实战斗里记下的每一趟（15–18 分钟/局，
+共 345 趟），下面挑出 22 趟，覆盖车道（front）与包抄（raid）、成功与阵亡、
+五种右臂武器。</p>
+
+<h2>怎么读一张图</h2>
+<div class="legend">
+  <span class="k-start">绿点：在这一刻锁定请求</span>
+  <span class="k-plan">灰线：选点 / 规划</span>
+  <span class="k-return">蓝线：返程（边走边打）</span>
+  <span class="k-serve">橙点：开始服务（10 s，原地）</span>
+  <span class="k-died">红叉：半路被击毁</span>
+</div>
+<ul>
+  <li>点线是它<b>本来可以走</b>的直线（起点→补给点）；蓝线是它实际走的线，两者的差距就是
+      绕路与地形。</li>
+  <li>黑边黄心的大头针是补给点（<code>Waves.respawn_town</code> 的 A/B/C 结果，<code>BASE</code>
+      表示选不出城镇、回指挥部）；城中心画一圈虚线的是目标那座城。</li>
+  <li>绿钩表示补满离开；橙叉表示战斗结束时还在路上（不是失败，只是这一局没等它走完）。</li>
+  <li>每图角标：这一趟的来由（HP 与双臂弹药读数）、两个臂的武器与当时的弹量、出发与结束时间、
+      实际里程与直线距离。</li>
+</ul>
+
+<h2>六种子合计</h2>
+<table>
+  <tr><th>任务</th><th>结局</th><th>趟数</th><th>中位耗时 / 中位里程</th></tr>
+  <tr><td>front</td><td class='completed'>completed</td><td>195</td><td>60 s / 2341 m</td></tr>
+<tr><td>front</td><td class='died'>died</td><td>95</td><td>6 s / 125 m</td></tr>
+<tr><td>front</td><td class='running'>running</td><td>33</td><td>32 s / 1192 m</td></tr>
+<tr><td>raid</td><td class='completed'>completed</td><td>10</td><td>129 s / 5388 m</td></tr>
+<tr><td>raid</td><td class='died'>died</td><td>9</td><td>15 s / 363 m</td></tr>
+<tr><td>raid</td><td class='running'>running</td><td>3</td><td>23 s / 948 m</td></tr>
+</table>
+<p class="lead">“被击毁”在高战损战斗里是补给的正常结局之一：回程是敌人最愿意打的一段路，
+一台正在返程的机甲既不推进也不占领。<code>running</code> 是战斗结束那一刻还没走完的趟数，
+中位里程短是因为它本来就走了一半。</p>
+
+<h2>逐趟</h2>
+<div class="grid">
+  <figure>
+    <a href="img/trip-s37-006.png"><img src="img/trip-s37-006.png" alt="trip 6"></a>
+    <figcaption>
+      <b>#6 · seed 37 · front · completed</b><br>
+      <span class="arms">HP  hull 35%<br>
+      AMMO  L ac30 282+0 (70%) · R saclos 0+0 (0%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T10 · 199 s ·
+      8693 m driven (straight 8576 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s23-030.png"><img src="img/trip-s23-030.png" alt="trip 30"></a>
+    <figcaption>
+      <b>#30 · seed 23 · front · completed</b><br>
+      <span class="arms">HP  hull 100%<br>
+      AMMO  L ac30 400+0 (100%) · R loiter 2+0 (12%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T10 · 207 s ·
+      8289 m driven (straight 7500 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s23-033.png"><img src="img/trip-s23-033.png" alt="trip 33"></a>
+    <figcaption>
+      <b>#33 · seed 23 · front · completed</b><br>
+      <span class="arms">HP  hull 100%<br>
+      AMMO  L ac30 400+0 (100%) · R topattack 1+0 (12%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot BASE · 180 s ·
+      8073 m driven (straight 7915 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s37-017.png"><img src="img/trip-s37-017.png" alt="trip 17"></a>
+    <figcaption>
+      <b>#17 · seed 37 · front · completed</b><br>
+      <span class="arms">HP  hull 100%<br>
+      AMMO  L ac30 268+0 (67%) · R g105 1+1 (17%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T08 · 174 s ·
+      7888 m driven (straight 7694 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s47-040.png"><img src="img/trip-s47-040.png" alt="trip 40"></a>
+    <figcaption>
+      <b>#40 · seed 47 · front · completed</b><br>
+      <span class="arms">HP  hull 100%<br>
+      AMMO  L ac30 359+0 (90%) · R rocket 0+0 (0%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T09 · 188 s ·
+      7276 m driven (straight 6587 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s37-033.png"><img src="img/trip-s37-033.png" alt="trip 33"></a>
+    <figcaption>
+      <b>#33 · seed 37 · front · completed</b><br>
+      <span class="arms">HP  hull 100%<br>
+      AMMO  L ac30 384+0 (96%) · R loiter 2+0 (12%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot BASE · 201 s ·
+      8025 m driven (straight 7482 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s47-034.png"><img src="img/trip-s47-034.png" alt="trip 34"></a>
+    <figcaption>
+      <b>#34 · seed 47 · front · killed en route</b><br>
+      <span class="arms">HP  hull 100%<br>
+      AMMO  L ac30 291+0 (73%) · R g105 0+2 (17%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T04 · 167 s ·
+      6970 m driven (straight 10534 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s47-021.png"><img src="img/trip-s47-021.png" alt="trip 21"></a>
+    <figcaption>
+      <b>#21 · seed 47 · front · killed en route</b><br>
+      <span class="arms">HP  hull 100%<br>
+      AMMO  L ac30 280+0 (70%) · R g105 0+2 (17%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T08 · 104 s ·
+      4618 m driven (straight 9000 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s5-035.png"><img src="img/trip-s5-035.png" alt="trip 35"></a>
+    <figcaption>
+      <b>#35 · seed 5 · front · killed at the wrench</b><br>
+      <span class="arms">HP  hull 91%<br>
+      AMMO  L ac30 234+0 (58%) · R loiter 0+0 (0%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T09 · 93 s ·
+      4348 m driven (straight 4197 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s23-001.png"><img src="img/trip-s23-001.png" alt="trip 1"></a>
+    <figcaption>
+      <b>#1 · seed 23 · front · killed at the wrench</b><br>
+      <span class="arms">HP  hull 100%<br>
+      AMMO  L ac30 394+0 (98%) · R loiter 2+0 (12%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T06 · 100 s ·
+      3972 m driven (straight 3679 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s47-003.png"><img src="img/trip-s47-003.png" alt="trip 3"></a>
+    <figcaption>
+      <b>#3 · seed 47 · front · killed en route</b><br>
+      <span class="arms">HP  hull 100%<br>
+      AMMO  L ac30 400+0 (100%) · R loiter 1+0 (6%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T14 · 78 s ·
+      3580 m driven (straight 3736 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s47-018.png"><img src="img/trip-s47-018.png" alt="trip 18"></a>
+    <figcaption>
+      <b>#18 · seed 47 · raid · completed</b><br>
+      <span class="arms">HP  hull 15% · L arm 58% · R arm 15%<br>
+      AMMO  L ac30 327+0 (82%) · R g105 1+5 (50%)</span><br>
+      triggered by damage below 60 % ·
+      depot T08 · 245 s ·
+      9465 m driven (straight 8770 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s47-035.png"><img src="img/trip-s47-035.png" alt="trip 35"></a>
+    <figcaption>
+      <b>#35 · seed 47 · raid · completed</b><br>
+      <span class="arms">HP  hull 100%<br>
+      AMMO  L ac30 372+0 (93%) · R loiter 0+0 (0%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T04 · 226 s ·
+      9271 m driven (straight 8718 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s47-039.png"><img src="img/trip-s47-039.png" alt="trip 39"></a>
+    <figcaption>
+      <b>#39 · seed 47 · raid · completed</b><br>
+      <span class="arms">HP  hull 43% · R arm 58%<br>
+      AMMO  L ac30 115+0 (29%) · R rocket 0+0 (0%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T14 · 151 s ·
+      5671 m driven (straight 5066 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s47-017.png"><img src="img/trip-s47-017.png" alt="trip 17"></a>
+    <figcaption>
+      <b>#17 · seed 47 · raid · completed</b><br>
+      <span class="arms">HP  hull 88%<br>
+      AMMO  L ac30 275+0 (69%) · R loiter 0+0 (0%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T07 · 136 s ·
+      5412 m driven (straight 5150 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s5-034.png"><img src="img/trip-s5-034.png" alt="trip 34"></a>
+    <figcaption>
+      <b>#34 · seed 5 · raid · completed</b><br>
+      <span class="arms">HP  hull 74% · L arm 36%<br>
+      AMMO  L ac30 194+0 (48%) · R g105 0+0 (0%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T07 · 129 s ·
+      5388 m driven (straight 5087 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s47-041.png"><img src="img/trip-s47-041.png" alt="trip 41"></a>
+    <figcaption>
+      <b>#41 · seed 47 · raid · killed en route</b><br>
+      <span class="arms">HP  hull 82%<br>
+      AMMO  L ac30 335+0 (84%) · R loiter 0+0 (0%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T04 · 130 s ·
+      5333 m driven (straight 9577 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s47-038.png"><img src="img/trip-s47-038.png" alt="trip 38"></a>
+    <figcaption>
+      <b>#38 · seed 47 · raid · killed en route</b><br>
+      <span class="arms">HP  hull 65%<br>
+      AMMO  L ac30 319+0 (80%) · R saclos 0+0 (0%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T00 · 51 s ·
+      1916 m driven (straight 9567 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s23-029.png"><img src="img/trip-s23-029.png" alt="trip 29"></a>
+    <figcaption>
+      <b>#29 · seed 23 · raid · killed en route</b><br>
+      <span class="arms">HP  hull 97% · R arm 12%<br>
+      AMMO  L ac30 253+0 (63%) · R rocket 0+0 (0%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T07 · 22 s ·
+      829 m driven (straight 1930 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s11-019.png"><img src="img/trip-s11-019.png" alt="trip 19"></a>
+    <figcaption>
+      <b>#19 · seed 11 · raid · killed en route</b><br>
+      <span class="arms">HP  hull 65% · R arm 58%<br>
+      AMMO  L ac30 211+0 (53%) · R rocket 0+0 (0%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T22 · 26 s ·
+      725 m driven (straight 2403 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s5-005.png"><img src="img/trip-s5-005.png" alt="trip 5"></a>
+    <figcaption>
+      <b>#5 · seed 5 · front · still driving when the battle ended</b><br>
+      <span class="arms">HP  hull 91% · R arm 58%<br>
+      AMMO  L ac30 337+0 (84%) · R g105 0+8 (67%)</span><br>
+      triggered by damage below 60 % ·
+      depot T06 · 882 s ·
+      8421 m driven (straight 4259 m)
+    </figcaption>
+  </figure>
+  <figure>
+    <a href="img/trip-s37-043.png"><img src="img/trip-s37-043.png" alt="trip 43"></a>
+    <figcaption>
+      <b>#43 · seed 37 · raid · still driving when the battle ended</b><br>
+      <span class="arms">HP  hull 100%<br>
+      AMMO  L ac30 236+0 (59%) · R loiter 0+0 (0%)</span><br>
+      triggered by ammunition below 20 % ·
+      depot T07 · 171 s ·
+      7112 m driven (straight 6986 m)
+    </figcaption>
+  </figure>
+</div>
+
+<h2>怎么复现</h2>
+<ul>
+  <li><code>MECH_SEED=11 MECH_TRACE_DIR=docs/plans/AI-rework-effect/data/s11 \
+      ./dotnet.sh run -- --check supplytrace --minutes 15</code></li>
+  <li><code>python3 docs/plans/AI-rework-effect/plot.py</code>（本页与 <code>img/</code> 由它生成）</li>
+</ul>
+</html>

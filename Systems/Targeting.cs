@@ -62,6 +62,8 @@ public static class Targeting
         {
             var link = world.links[f];
             _clean(world, link, f);
+            if (log.IsEnabled(LogLevel.Debug) && world.tick % 30 == 0)
+                _trace(world, f, link, rounds);
             if (link.rows.Count == 0) continue;
             _free.Clear();
             foreach (int pid in rounds)
@@ -86,8 +88,6 @@ public static class Targeting
                     _pairs.Add((d, pid, tid));
                 }
             }
-            if (log.IsEnabled(LogLevel.Debug) && world.tick % 30 == 0)
-                _trace(world, f, link, rounds);
             if (_pairs.Count == 0) continue;
             // nearest pair first, and the ids break the ties: two runs of the same world
             // answer the same way whatever order the table was filled in
@@ -139,13 +139,17 @@ public static class Targeting
                 else if (et[k] == Defs.ETYPE_MECH) mech[fac[k]]++;
             }
         }
-        int idle = 0, hunting = 0;
+        int idle = 0, hunting = 0, orphan = 0;
         foreach (int pid in rounds)
         {
             if (!e.is_alive(pid) || e.uv("proj_kind")[pid] != Defs.PROJ_DRONE) continue;
             if (!Flights.flying(e.fv("first_hit_t")[pid])) continue;
-            if (e.iv("target")[pid] >= 0) hunting++;
-            else idle++;
+            if (e.iv("target")[pid] < 0) idle++;
+            else
+            {
+                hunting++;
+                if (!e.has(e.iv("target")[pid], "pos")) orphan++;
+            }
         }
         var side = new System.Text.StringBuilder();
         for (int f = 0; f < world.links.Length; f++)
@@ -162,14 +166,18 @@ public static class Targeting
                         + $" | table f{f}: rows={rows} current={current}"
                         + $" no-hull-behind={ghost}");
         }
-        log.LogDebug("census t={t:0.0}: munitions hunting={hunting} idle={idle}{sides}",
-                     world.time, hunting, idle, side.ToString());
+        log.LogDebug("census t={t:0.0}: munitions hunting={hunting} idle={idle}"
+                     + " no-hull-target={orphan}{sides}",
+                     world.time, hunting, idle, orphan, side.ToString());
     }
 
-    /// <summary>One line a second naming every round that is up there with nothing to do,
-    /// what it is circling, the nearest contact on the side's table, and why it was not sent
-    /// there - past `REACH`, or that contact already has its two.  DEBUG only: a battle has
-    /// a hundred rounds in the air and this is a diagnostic, not an event.</summary>
+    /// <summary>One line a second naming every round this side has in the air.  An idle round
+    /// says what it is circling, the nearest contact on the table, and why it was not sent
+    /// there - past `REACH`, or that contact already has its two.  A round with a target says
+    /// which hull, how far its aim point is, how long ago anybody saw that hull, whether the
+    /// hull behind the id still exists, and how high the round is flying: a round that keeps
+    /// diving and pulling up over a hull it cannot hit is a picture no counter shows.  DEBUG
+    /// only: a battle has a hundred rounds in the air and this is a diagnostic.</summary>
     private static void _trace(World world, int faction, LinkTable link, int[] rounds)
     {
         var e = world.ecs;
@@ -181,17 +189,33 @@ public static class Targeting
             if (row.drones.Count < PER_TARGET) room++;
         }
         var free = new List<int>();
+        var sent = new List<int>();
         foreach (int pid in rounds)
         {
             if (!e.is_alive(pid) || e.uv("faction")[pid] != faction) continue;
             if (e.uv("proj_kind")[pid] != Defs.PROJ_DRONE) continue;
             if (!Flights.flying(e.fv("first_hit_t")[pid])) continue;
-            if (e.iv("target")[pid] >= 0) continue;
-            free.Add(pid);
+            (e.iv("target")[pid] >= 0 ? sent : free).Add(pid);
         }
-        if (free.Count == 0) return;
-        log.LogDebug("targeting f{f}: {hulls} contacts, {room} with room, {n} rounds idle",
-                     faction, hulls, room, free.Count);
+        if (free.Count == 0 && sent.Count == 0) return;
+        log.LogDebug("targeting f{f}: {hulls} contacts, {room} with room, {idle} idle,"
+                     + " {n} on a hull", faction, hulls, room, free.Count, sent.Count);
+        foreach (int pid in sent)
+        {
+            int tid = e.iv("target")[pid];
+            var p = e.fv("pos").get3(pid);
+            var aim = e.fv("tgt_mem").get3(pid);
+            float d = MathUtil.dist2d(p.x, p.z, aim.x, aim.z);
+            string hull = e.has(tid, "pos")
+                ? $"{MathUtil.dist2d(p.x, p.z, e.fv("pos").get3(tid).x,
+                                     e.fv("pos").get3(tid).z):0} m off its hull"
+                : "no hull behind that id";
+            log.LogDebug("  munition {pid} after #{tid}: aim {d:0} m, seen {seen:0.0} s ago,"
+                         + " {hull}, {agl:0} m AGL, {speed:0.0} m/s, {age:0} s in the air",
+                         pid, tid, d, link.get(tid)?.stale ?? -1f, hull,
+                         p.y - world.terrain.height_at(p.x, p.z),
+                         e.fv("vel").get3(pid).len, e.fv("proj_age").get(pid, 0));
+        }
         foreach (int pid in free)
         {
             var p = e.fv("pos").get3(pid);

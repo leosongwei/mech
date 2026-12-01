@@ -318,6 +318,13 @@ g.net.send({ t: 'debug_god', on: true });                      // 免得 AI 打�
 MECH_LOG_LEVEL=DEBUG ./dev.sh start      # 再 tail -f /tmp/mech-server.log
 ```
 
+`--check` 读同一个变量：设了级别就把世界写给服务器的那些行打到 stdout，与起服时看到的一样。
+所以一发弹"为什么打不着"可以从 harness 读，不必开浏览器。
+
+```bash
+MECH_LOG_LEVEL=DEBUG MECH_SEED=7 ./dotnet.sh run -- --check drone | grep "after #"
+```
+
 `mech.prox`（引信在哪儿起爆、飞过的腿、最近接近）、`mech.smoke`（导引头丢锁 / 重新锁上）、
 `mech.intercept`（导弹被打下来）、击杀行，全是 `DEBUG`：它们在一场战斗里每分钟来几百条，
 一次 20 分钟的脚本跑曾写过 693 行 / 148 KB，其中 95 % 是引信那一行。`INFO` 留给一局一次的事。

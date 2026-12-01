@@ -354,7 +354,9 @@ public static class Server
         await app.RunAsync();
     }
 
-    private static LogLevel parse_level(string? s) => (s ?? "INFO").ToUpperInvariant() switch
+    /// <summary>What `MECH_LOG_LEVEL` asks for.  The checks read the same variable so that a
+    /// headless run shows the lines a server would have written to its log.</summary>
+    public static LogLevel parse_level(string? s) => (s ?? "INFO").ToUpperInvariant() switch
     {
         "DEBUG" => LogLevel.Debug,
         "WARNING" or "WARN" => LogLevel.Warning,

@@ -157,6 +157,12 @@ public static class Waves
         return outv;
     }
 
+    /// <summary>The towns on a lane still connected to the faction's base, listed the
+    /// way that faction walks them - the reading `respawn_town` and the AI's supply
+    /// run (`Systems/AI/Supply/AiSupply.cs`) both make.</summary>
+    public static List<Town> chain_of(World world, int faction, Town town) =>
+        _chain(world, faction, town.lane);
+
     /// <summary>The furthest town on the lane that can still raise a column.
     ///
     /// The depots behind the front have already handed their troops forward, so a

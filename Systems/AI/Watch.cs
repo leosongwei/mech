@@ -12,7 +12,7 @@
 // `gaze_fov` of where the head points to be found at all.  Tracking is not gated - a
 // hull the crew has once seen is carried by the belief for `Crew.MEMORY` seconds the
 // way a missile carries its last lock - so nothing about the stop-and-shoot behaviour
-// the lane crews already have changes (`Systems/AI/Strategies/Front.cs`).
+// the lane crews already have changes (`Systems/AI/Behaviors/AiMove.cs`).
 //
 // Where it looks is decided from the alarm wheel (`Systems/AI/Support/Wheel.cs`):
 // eighteen 20-degree slots per crew, each carrying how much life is left of a report

@@ -119,7 +119,7 @@ public static class FcsCheck
         Console.WriteLine("\narsenal                                      punch arm  other arm");
         foreach (var (_, loadout) in Defs.AI_LOADOUTS)
         {
-            // A loitering munition is not aimed at a hull: `Systems/Munitions.cs`
+            // A loitering munition is not aimed at a hull: `Systems/AI/Behaviors/AiDisperse.cs`
             // launches it over a town, and the crew's sight never falls on that arm.
             // The pair has nothing to measure here.
             if (Array.Exists(loadout, w => Defs.WEAPONS[w].kind == "drone"))

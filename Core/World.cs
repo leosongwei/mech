@@ -345,6 +345,12 @@ public sealed class World
             // so his crew carries no wheel for a near miss, a laser or a sighting
             // (`Systems/AI/Support/Wheel.cs`, `Components.ALARM_COMPS`)
             if (!d.tags.Contains("person")) comps.AddRange(Components.ALARM_COMPS);
+            // a mech's crew is the one crew that runs missions of its own: the task
+            // queue and the supply state live in its components (`Systems/AI/Tasks/`).
+            // A carrier's crew keeps the lane behaviour it has always had and a man
+            // carries no queue at all, which is a component-set difference and not a
+            // per-row test.
+            if (arms) comps.AddRange(Components.AI_TASK_COMPS);
         }
         if (extra != null) comps.AddRange(extra);
         int eid = e.create(comps);
@@ -789,6 +795,10 @@ public sealed class World
         events.Clear();
         winner = -1;
         end_timer = 0f;
+        // the detour clocks are keyed by entity id, and this round's ids are about
+        // to start again from the bottom: nothing from the last round survives
+        // (`Systems/AI/Nav/Paths.cs`)
+        Systems.AI.Paths.reset();
         mode_mod.setup(this);
         register_routes();
         foreach (var pl in players.Values)

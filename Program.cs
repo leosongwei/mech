@@ -74,6 +74,7 @@ if (check is not null)
         "datalink" => Mech.Server.Harness.DatalinkCheck.run(),
         "diag" => Mech.Server.Harness.Check.diag(minutes),
         "stuck" => Mech.Server.Harness.StuckCheck.run(minutes),
+        "supply" => Mech.Server.Harness.SupplyCheck.run(),
         "beam" => Mech.Server.Harness.BeamCheck.run(),
         "airframe" => Mech.Server.Harness.AirframeCheck.run(),
         "drone" => Mech.Server.Harness.DroneCheck.run(),

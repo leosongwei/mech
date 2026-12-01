@@ -198,7 +198,7 @@ public static class Weapons
     /// the magazine, and the arm goes on cooldown.
     ///
     /// `run` reaches this through the trigger bits.  A rack that is aimed at a town
-    /// rather than at a hull is pulled by its own system (`Systems/Munitions.cs`),
+    /// rather than at a hull is pulled by its own system (`Systems/AI/Behaviors/AiDisperse.cs`),
     /// because the trigger's path into `run` wants the bore already on a target and a
     /// shot at a town has no target to lay on.  Both paths share this one piece of
     /// bookkeeping, so a round costs a magazine round exactly once.</summary>
@@ -302,7 +302,7 @@ public static class Weapons
     /// Returns false when a seeker has neither a visible track nor a usable shooter belief.</summary>
     /// <param name="orbit">the point a loitering round circles while it searches, as
     /// this shot's aim point on the ground: the hull it was fired at, or the town
-    /// `Systems/Munitions.cs` aimed a crew at.  Null asks for the default below - the
+    /// `Systems/AI/Behaviors/AiDisperse.cs` aimed a crew at.  Null asks for the default below - the
     /// ground the shooter's own
     /// cross named (`Player.aim_ground`), and failing that the bore's bearing out to
     /// `Defs.DRONE_REACH`.</param>

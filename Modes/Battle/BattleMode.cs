@@ -53,14 +53,13 @@ public sealed class BattleMode : Mode
     {
         // the battlefield AI drives every non-player hull: it wants to run before
         // lock-on/weapons/movement so its velocity and trigger land in the same
-        // tick.  The raiding parties steer themselves first and shoot through
-        // `ai.run` after - that system owns every crew's guns, including the
-        // parties' (`ai_state`, `raider`).
-        var into = Systems.AI.Pipeline.battle();
-        // the crews have all spoken; the munition racks fire after them, because a
-        // round of that kind is aimed at a town rather than at anything a crew
-        // engaged (`Systems/Munitions.cs`)
-        into.Add(Systems.Munitions.run);
+        // tick.  The block itself is in `Systems/AI/Support/Pipeline.cs`; the
+        // parties' missions and the loitering tubes are part of it, because a
+        // launcher is a behaviour slot like any other (`AiDisperse`).
+        // the mode's own clock first: a party that leaves this tick is a set of hulls
+        // with a mission in their own components before the mission stage runs
+        var into = new List<Action<World, float>> { Systems.AI.Raid.run };
+        into.AddRange(Systems.AI.Pipeline.battle());
         return into;
     }
 

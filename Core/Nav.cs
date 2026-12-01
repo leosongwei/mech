@@ -26,6 +26,10 @@ public sealed class Route
     /// the corner it would cut is the house.</summary>
     public List<float> arrive = new();
     public bool used;
+    /// <summary>Registration counter: every `Nav.add` into this slot bumps it, so a
+    /// request that names a route can tell its own route from the one that took the
+    /// slot after it (`Systems/AI/Nav/Paths.cs`, `Systems/AI/Nav/AiNavigate.cs`).</summary>
+    public int gen;
 }
 
 public static class Nav
@@ -57,6 +61,7 @@ public static class Nav
             r.arrive.Add(_arrive(world.terrain, x, z));
         }
         r.used = true;
+        r.gen += 1;
         return id;
     }
 

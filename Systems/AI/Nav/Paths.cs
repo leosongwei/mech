@@ -77,10 +77,14 @@ public static class Paths
     private sealed class Request
     {
         public int eid;
-        public int row;
         public Archetype arch = null!;
         public NavQuery query = null!;
         public float gx, gz;
+        // what the hull was following when it asked: a detour is a bend in *that*
+        // road, so a hull that has been given another route since is not waiting
+        // for this one any more
+        public int route;
+        public int gen;
     }
 
     // the nav's own clocks: seconds a hull has spent pushing, and seconds before it
@@ -103,6 +107,21 @@ public static class Paths
 
     /// <summary>Requests waiting for a free slot this tick.</summary>
     private static readonly Queue<Request> _queue = new();
+
+    /// <summary>Forget every clock and every request of the round that just ended:
+    /// the table of routes is rebuilt (`World.register_routes`), and an id kept from
+    /// the last round now names a different hull.</summary>
+    public static void reset()
+    {
+        _stuck.Clear();
+        _clock.Clear();
+        _goal_mem.Clear();
+        _retry.Clear();
+        _live.Clear();
+        _queue.Clear();
+        _regions.Clear();
+        _region_order.Clear();
+    }
 
     public static void run(World world, float dt)
     {
@@ -212,7 +231,13 @@ public static class Paths
         asked++;
         string tn = Defs.UNIT_DEFS[c.etype[i]].name;
         asked_by[tn] = asked_by.TryGetValue(tn, out int nn) ? nn + 1 : 1;
-        _queue.Enqueue(new Request { eid = eid, row = i, arch = g, query = q, gx = gx, gz = gz });
+        int base_route = c.nav_route[i];
+        var live = Nav.get(world, base_route);
+        _queue.Enqueue(new Request
+        {
+            eid = eid, arch = g, query = q, gx = gx, gz = gz,
+            route = base_route, gen = live?.gen ?? 0,
+        });
     }
 
     /// <summary>A window, out of a small cache: a hull that asks twice from the same
@@ -274,8 +299,23 @@ public static class Paths
     /// hull already had.</summary>
     private static void _apply(World world, Request r)
     {
+        var e = world.ecs;
+        // the plan was made for an entity that was following a route.  Both can be
+        // gone by the time the answer comes back: the hull (its id handed to a
+        // reinforcement), or the route (the mission gave it another one, or the slot
+        // was re-registered).  Splicing into either would bend a road nobody is on.
+        if (!e.is_alive(r.eid)) return;
+        if (e.arch_of(r.eid) != r.arch) return;
+        if (e.iv("nav_route")[r.eid] != r.route) return;
+        if (r.route >= 0)
+        {
+            var base_route = Nav.get(world, r.route);
+            if (base_route is null || base_route.gen != r.gen) return;
+        }
         var c = r.arch;
-        int i = r.row;
+        // the row is looked up again, never remembered: a hull that died while the
+        // query ran shuffled every row behind it, and the id says where it is now
+        int i = e.row_of(r.eid);
         float px = c.f("pos")[i * 3], pz = c.f("pos")[i * 3 + 2];
         var profile = NavProfile.of(c.u8("etype")[i]);
         var pts = straighten(world.terrain, profile, r.query.path, px, pz, r.gx, r.gz);

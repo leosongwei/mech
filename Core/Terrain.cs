@@ -35,6 +35,7 @@ namespace Mech.Server;
 /// </remarks>
 public sealed class Town
 {
+    public int index;              // its place in `World.towns`
     public float x, z;              // middle of the town, world metres
     public int tile_x, tile_y;      // ... and the same in tile coordinates
     public int owner = -1;
@@ -2568,6 +2569,7 @@ public sealed class Terrain
             var (cx, cy, ux, uy) = _on_lane(spot.x, spot.y);
             towns.Add(new Town
             {
+                index = towns.Count,
                 x = cx * TILE,
                 z = cy * TILE,
                 tile_x = cx,

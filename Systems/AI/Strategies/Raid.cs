@@ -2,60 +2,41 @@
 //
 // The lanes are a grind.  Every hull in the battle walks down one of them, so the
 // fighting happens where the lanes meet and the winner is whoever feeds the front
-// faster.  The answer to that is to stop feeding it: `Waves.front_town` only
-// counts towns still **connected to the command base**, so a town taken out of
-// the enemy's rear silences the lane beyond it - which is exactly what a raider
-// is for.  Every `RAID_INTERVAL` a side sends out `RAID_SIZE` mechs, **one per
-// lane, the lanes drawn at random**: a raider crosses the open field *off* the
-// lanes (the lanes are where the fighting is), takes a town behind the enemy
-// front on its own lane, and when it is ours the raider picks the next weak spot
-// on that lane and carries on.
+// faster.  The answer to that is to stop feeding it: `Waves.front_town` only counts
+// towns still **connected to the command base**, so a town taken out of the enemy's
+// rear silences the lane beyond it - which is exactly what a raider is for.  Every
+// `RAID_INTERVAL` a side sends out `RAID_SIZE` mechs, **one per lane, the lanes drawn
+// at random**: a raider crosses the open field *off* the lanes (the lanes are where
+// the fighting is), takes a town behind the enemy front on its own lane, and when it
+// is ours the raider picks the next weak spot on that lane and carries on.
 //
 // `RAID_SIZE` raiders, `RAID_SIZE` lanes - that is the whole idea.  A single party
 // walking to the one weakest town across the map is a party that can be met: two
 // hulls heading for two different lanes cannot be, and whichever lane they leave
 // alone is the lane the enemy got lucky with.
 //
-// The mission needs a plan, and the plan is made twice over, both halves off the
-// same **force gradient** (`_gradient`): the enemy army spread over the ground its
-// own weapons can see, weighted by what each hull is worth - a ridge of high
-// ground along the front and thin ground in his rear, which is the whole map a
-// raider has to read.
+// This file is the *map* half of the mission and the clock that launches it:
 //
-//   * **Where** - `_pick_town` takes the enemy town *on this raider's lane* with
-//     the lowest gradient at it (the fewest guns that could shoot a hull standing
-//     in the square), plus a mild term per kilometre of march so a raider does
-//     not cross half the map to shave one defender off the score.
-//   * **How** - `_astar` over a 128 m node grid whose cost is openness plus that
-//     same gradient: a node that is all trees costs `WOOD_COST` extra, a node
-//     that is all buildings costs `WALL_COST`, and a node the enemy has guns on
-//     costs `GRADIENT_COST` per unit of force - so the route bends *round* the
-//     fighting instead of through it.  The node route is then shortened through
-//     open ground (`_shortcut`) into a polyline a hull can actually drive.
+//   * **where** - `_pick_town` takes the enemy town *on this raider's lane* with the
+//     lowest force gradient at it (the fewest guns that could shoot a hull standing in
+//     the square), plus a mild term per kilometre of march so a raider does not cross
+//     half the map to shave one defender off the score;
+//   * **how** - `_astar` over a 128 m node grid whose cost is openness plus that same
+//     gradient, so the route bends *round* the fighting instead of through it, and the
+//     last few hundred metres into the streets are planned on the terrain's own facets
+//     (`Systems/AI/Nav/`);
+//   * **when** - one party per `RAID_INTERVAL` per side, staggered, up to `RAID_MAX`
+//     hulls on the mission.
 //
-// The hulls themselves are ordinary mechs - they acquire, lead, fire and die
-// through the shared crew systems like any other; what makes them raiders is the
-// `raider` tag, which takes them out of the lane policy (`Strategies/Front.cs`) and
-// puts them under `_drive` here.  The mission itself is a state machine on
-// `ai_state`: ADVANCE along the route, then ASSAULT - stand in the capture ring and
-// let `Waves._capture` do the work - and when the town turns friendly the raider
-// plans again.  The guns stay the engage systems', so a raider that runs into
-// something fights it instead of walking past it, and the route itself is handed to
-// the machine (`_hand_over` -> `world.routes`), because a crew says where to go and
-// `Systems/Movement/` drives.
+// What a raider *does* with all of that is a task in its own components: the policy
+// queues `CAPTURE_TOWN` and the executor stands in the ring (`Systems/AI/Tasks/`).
+// Nothing about a mission lives in a table here any more - no per-party routes, no
+// per-hull retry clocks - so a party that dies leaves nothing behind, and a hull whose
+// id is handed to a reinforcement inherits no plan.
 //
-// Nothing here is a new kind of unit: a raider is a `combat` hull, so it holds
-// ground, can be locked, can be shot and its wreck goes up like anyone else's.  It
-// is also the only unit in the battle that carries a plan of its own, and both
-// halves of that plan (`_route`, `_pick_town`) are pure functions of the map and
-// of the enemy's positions.
-//
-// Ported from `backend/server/modes/battle/raids.py`.  The one structural
-// difference is where the round's raid state lives: Python hangs it off the world
-// (`world.raid_timer`, `world.raid_paths`, `world.raid_retry`, `world.raid_serial`)
-// and `World` here has no such fields, so it is one `RaidState` per world in a
-// `ConditionalWeakTable` (`state_of`) - same identity, same lifetime, no edits
-// outside this file.
+// Nothing here is a new kind of unit: a raider is a `combat` hull, so it holds ground,
+// can be locked, can be shot and its wreck goes up like anyone else's.  Both halves of
+// its plan are pure functions of the map and of the enemy's positions.
 
 using System.Runtime.CompilerServices;
 
@@ -67,14 +48,6 @@ public sealed class RaidState
 {
     /// <summary>faction -> seconds until its next party leaves.</summary>
     public readonly Dictionary<int, float> raid_timer = new();
-    /// <summary>(faction, party, lane) -> the way points the raider is driving.</summary>
-    public readonly Dictionary<(int faction, int party, int lane), List<(float x, float z)>> raid_paths = new();
-    /// <summary>(faction, party, lane) -> seconds until the next planning attempt.</summary>
-    public readonly Dictionary<(int faction, int party, int lane), float> raid_retry = new();
-    /// <summary>(faction, party, lane) -> the `world.routes` entry the driver follows
-    /// (`Core/Nav.cs`): the plan's poly line, handed to the machine as an intent so
-    /// the crew never steers a hull.</summary>
-    public readonly Dictionary<(int faction, int party, int lane), int> raid_route = new();
     /// <summary>launch counter: the party number is this modulo 256.</summary>
     public int raid_serial;
 }
@@ -112,15 +85,11 @@ public static class Raid
     // 20 ms and found the same routes in the calibration - bend 1.22x the straight
     // line round the enemy instead of 1.25x, through a third of the fire.
     public const float ASTAR_WEIGHT = 1.6f;
-    public const float ARRIVE = 25.0f;           // m: a way point this close counts as reached
     public const float HANDOVER = 400.0f;        // m from the town middle where the navmesh takes over
     public const float TOWN_STOP = 150.0f;       // m from the town middle: inside the 170 m capture ring,
                                                  // but at its edge - a raider does not drive into the
                                                  // blocks of a town it is taking (300-650 m of houses)
-    public const float BASE_STOP = 900.0f;       // m off the enemy command base: close enough to shoot it
-    public const float REPLAN = 12.0f;           // s before a raider whose plan failed tries again
     public const float PLAN_GAP = 0.35f;         // s between two hulls of a party getting their orders
-    public const float RESCUE = 2.0f;            // s before a stuck hull may be re-routed again
 
     /// <summary>What one hull is worth in the force gradient (`_gradient`).  The
     /// gradient is "how much of the enemy army would see a raider standing here",
@@ -139,7 +108,6 @@ public static class Raid
     public const float STUCK_RATE = 0.25f;       // rolling slower than this share of the command is "pushing"
     public const float STUCK_FAST = 8.0f;        // m/s - above that a hull is going somewhere, whatever it was asked
     public const float STUCK_SKIP = 2.0f;        // s against something before the way point is abandoned
-    public const float STUCK_REPLAN = 6.0f;      // s before the route itself is judged wrong
 
     public const int NO_TOWN = 255;              // `ai_goal`: there is nothing to take, so go for the base
 
@@ -152,31 +120,26 @@ public static class Raid
         { (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1) };
     private static readonly float _ROOT2 = MathF.Sqrt(2f);
     private static readonly int[] _factions = { Defs.FACTION_RED, Defs.FACTION_BLUE };
-    private static readonly List<(float x, float z)> _no_path = new();
 
     private static readonly ConditionalWeakTable<World, RaidState> _states = new();
 
     /// <summary>The raid state of this round (`world.raid_*` in Python).</summary>
     public static RaidState state_of(World world) => _states.GetValue(world, _ => new RaidState());
 
-    /// <summary>Give the round its raid clock and the plans, one per raider.
+    /// <summary>Give the round its raid clock: one per faction, staggered by
+    /// `RAID_STAGGER` so the two sides never plan in the same tick.
     ///
-    /// The clock is per faction and the two are staggered by `RAID_STAGGER`: a plan
-    /// is ~15 ms of A* and both sides planning in the same tick would be one late
-    /// tick every two minutes for no reason, while ten seconds apart is invisible.
-    ///
-    /// A plan belongs to a *hull* (`(faction, raid_party, lane)`), not to the
-    /// faction: the raiders of one launch walk to two different lanes and are
-    /// kilometres apart when the next launch gets its orders, so a shared plan
-    /// would send the old one to a route that starts behind it - which is exactly
-    /// what "the raider stopped advancing" looks like from outside.</summary>
+    /// The *plan* is not kept here any more.  It belongs to a hull - the raiders of
+    /// one launch walk to two different lanes and are kilometres apart when the next
+    /// launch gets its orders - so it lives in that hull's own task components
+    /// (`Systems/AI/Tasks/AiTaskRaid.cs`, `ai_route_id` / `ai_plan_retry`).  What
+    /// stays on the mode is the launch rhythm and the party number, which is
+    /// scheduling and not a mission.</summary>
     public static void bind(World world)
     {
         var st = state_of(world);
         st.raid_timer.Clear();
         foreach (int f in _factions) st.raid_timer[f] = RAID_FIRST + f * RAID_STAGGER;
-        st.raid_paths.Clear();
-        st.raid_retry.Clear();
         st.raid_serial = 0;
     }
 
@@ -184,20 +147,11 @@ public static class Raid
     {
         if (world.winner >= 0) return;
         _launch(world, dt);
-        _drive(world, dt);
     }
 
     // ------------------------------------------------------------------
     // the clock
     // ------------------------------------------------------------------
-    /// <summary>The name of this raider's plan: its side, its party and the lane it
-    /// raids.</summary>
-    public static (int faction, int party, int lane) key(World world, int eid)
-    {
-        var e = world.ecs;
-        return (e.uv("faction")[eid], e.uv("raid_party")[eid], e.uv("lane")[eid]);
-    }
-
     /// <summary>The faction's raiders, alive (a query: a wreck carries no tags at
     /// all).</summary>
     public static int[] _raiders(World world, int faction)
@@ -217,13 +171,10 @@ public static class Raid
     {
         var e = world.ecs;
         var st = state_of(world);
-        foreach (var k in st.raid_retry.Keys)
-            st.raid_retry[k] = MathF.Max(0f, st.raid_retry[k] - dt);
         foreach (int faction in _factions)
         {
             st.raid_timer[faction] -= dt;
             if (st.raid_timer[faction] > 0f) continue;
-            _prune(world);                 // a party that is gone leaves no plan behind
             st.raid_timer[faction] = RAID_INTERVAL;
             if (_raiders(world, faction).Length >= RAID_MAX)
                 continue;                  // the ones already out are still working
@@ -231,9 +182,6 @@ public static class Raid
             int party = st.raid_serial % 256;
             st.raid_serial += 1;
             var (bx, bz) = world.terrain.bases[faction];
-            // one nav grid per launch: the two raiders of a party read the same
-            // enemy picture, so building it twice would be 6 ms for nothing
-            var (nav, force) = _nav(world, faction);
             for (int n = 0; n < lanes.Count; n++)
             {
                 int lane = lanes[n];
@@ -247,74 +195,14 @@ public static class Raid
                 e.fv("raid_stuck")[eid] = 0f;
                 e.fv("raid_t")[eid] = RAID_HOLD;
                 e.uv("ai_state")[eid] = AiState.ADVANCE;
-                if (n == 0)
-                {
-                    _replan(world, eid, nav, force);
-                }
-                else
-                {
-                    // one plan per tick: two A* runs and two nav grids in the same
-                    // tick is 45 ms of a 33 ms frame, and a third of a second
-                    // between two hulls getting their orders is invisible
-                    // (`_drive` plans it as soon as the timer runs out, because it
-                    // has no route yet)
-                    st.raid_retry[key(world, eid)] = PLAN_GAP * n;
-                }
+                // the party's second hull gets its plan a beat later: two A* runs and
+                // two enemy pictures in one tick is 45 ms of a 33 ms frame, and a third
+                // of a second between two hulls getting their orders is invisible
+                // (`Systems/AI/Tasks/AiTaskRaid.cs` queues the task, `AiPlan` waits out
+                // this timer before planning it)
+                if (n > 0) e.fv("ai_plan_retry")[eid] = PLAN_GAP * n;
             }
         }
-    }
-
-    /// <summary>Forget the plans of parties with no hull left alive.
-    ///
-    /// A raider dying is the normal end of a mission - it is a `combat` hull in the
-    /// enemy's rear and the reinforcements it just cut off come for it - so the
-    /// plans of dead parties have to be dropped, or every launch of a fifteen
-    /// minute round would leave two route lists behind for the rest of it.</summary>
-    public static void _prune(World world)
-    {
-        var st = state_of(world);
-        var live = new HashSet<(int, int, int)>();
-        foreach (int eid in world.raiders()) live.Add(key(world, eid));
-        if (st.raid_paths.Count > 0)
-        {
-            var dead = new List<(int, int, int)>();
-            foreach (var k in st.raid_paths.Keys) if (!live.Contains(k)) dead.Add(k);
-            foreach (var k in dead) st.raid_paths.Remove(k);
-        }
-        if (st.raid_retry.Count > 0)
-        {
-            var dead = new List<(int, int, int)>();
-            foreach (var k in st.raid_retry.Keys) if (!live.Contains(k)) dead.Add(k);
-            foreach (var k in dead) st.raid_retry.Remove(k);
-        }
-        if (st.raid_route.Count > 0)
-        {
-            var dead = new List<(int, int, int)>();
-            foreach (var k in st.raid_route.Keys) if (!live.Contains(k)) dead.Add(k);
-            foreach (var k in dead)
-            {
-                Nav.free(world, st.raid_route[k]);   // the poly line goes back to the table
-                st.raid_route.Remove(k);
-            }
-        }
-    }
-
-    /// <summary>Hand a poly line to the machine: register it in `world.routes` and
-    /// point this hull's `nav_route` at it (`Core/Nav.cs`, `Systems/Movement/`).
-    ///
-    /// This is the whole of "the crew does not steer": the plan stays a mission's
-    /// business, the driving stays the machine's, and the only thing that crosses
-    /// is an index.</summary>
-    private static void _hand_over(World world, int eid, (int faction, int party, int lane) k,
-                                   List<(float x, float z)> pts)
-    {
-        var e = world.ecs;
-        var st = state_of(world);
-        if (st.raid_route.TryGetValue(k, out int old) && old >= 0) Nav.free(world, old);
-        int id = Nav.add(world, pts);
-        st.raid_route[k] = id;
-        e.iv("nav_route")[eid] = id;
-        e.iv("path_i")[eid] = 0;
     }
 
     /// <summary>A free spot in the ring around (x, z); the same rule the waves use.</summary>
@@ -333,245 +221,45 @@ public static class Raid
     // ------------------------------------------------------------------
     // the mission
     // ------------------------------------------------------------------
-    /// <summary>Pick this raider's next weak spot on its lane and plot a route to it.
-    ///
-    /// The route is planned in two halves: the strategic grid carries it across the
-    /// open field, and the last `HANDOVER` metres - the part that runs into a town -
-    /// are planned on the terrain's own facets (`Systems/AI/Nav/`), because at 128 m
-    /// a town is a smear of half walls and a plan drawn on it strands a hull against
-    /// a house.</summary>
-    public static void _replan(World world, int eid, GridNav? nav = null, float[]? force = null)
+    /// <summary>This raider's weak spot: the enemy town on its lane with the least of
+    /// his army about it (`Systems/AI/Tasks/AiTaskRaid.cs` queues the task, and the
+    /// choice is re-made whenever the town it was working stops being worth it).</summary>
+    public static int choose_town(World world, int faction, int lane)
     {
-        var e = world.ecs;
-        var st = state_of(world);
-        var k = key(world, eid);
-        if (nav is null || force is null) (nav, force) = _nav(world, k.faction);
-        st.raid_retry[k] = REPLAN;
-        int goal = _pick_town(world, k.faction, k.lane, nav, force);
-        var p = e.fv("pos").get3(eid);
-        var start = (x: p.x, z: p.z);
+        var (nav, force) = picture(world, faction);
+        return _pick_town(world, faction, lane, nav, force);
+    }
+
+    /// <summary>Way points from where the hull stands to the town it is taking (or to
+    /// the enemy command base, when there is no town left to cut).</summary>
+    public static List<(float x, float z)> plan_to(World world, int faction, float sx, float sz,
+                                                   int goal)
+    {
+        var (nav, _) = picture(world, faction);
         (float x, float z) end;
-        if (goal == NO_TOWN)
-        {
-            end = world.terrain.bases[1 - k.faction];
-        }
+        if (goal == NO_TOWN || goal >= world.towns.Count)
+            end = world.terrain.bases[1 - faction];
         else
-        {
-            var town = world.towns[goal];
-            end = (town.x, town.z);
-        }
-        var pts = _route(world.terrain, nav, start, end,
-                         goal == NO_TOWN ? null : _handover(start, end));
-        st.raid_paths[k] = pts;
-        _hand_over(world, eid, k, pts);
-        e.uv("ai_goal")[eid] = (byte)goal;
-        e.fv("raid_stuck")[eid] = 0f;
-        e.fv("raid_t")[eid] = RAID_HOLD;
-        e.uv("ai_state")[eid] = AiState.ADVANCE;
+            end = (world.towns[goal].x, world.towns[goal].z);
+        var start = (x: sx, z: sz);
+        return _route(world.terrain, nav, start, end,
+                      goal == NO_TOWN ? null : _handover(start, end));
     }
 
-    /// <summary>Plan a way out of whatever this hull has driven into, on the facet
-    /// navmesh.
-    ///
-    /// A raider that has pushed at something for `STUCK_REPLAN` seconds is not on
-    /// the line it was given - it is behind a house, in a court, or on the wrong
-    /// side of a wall the strategic grid did not resolve.  So the way out is
-    /// planned where the walls are: the 16 m grid of the ground it is standing on,
-    /// to the next way point it still has to reach.  Cheap (a small window, a few
-    /// hundred nodes), so it can be run the moment a hull needs it instead of
-    /// waiting out the `REPLAN` timer on a full re-plan.</summary>
-    public static void _rescue(World world, int eid, List<(float x, float z)> path)
+    /// <summary>This tick's enemy picture: the force gradient and the node grid built
+    /// over it.  It is built once per side per tick and shared, because every raider of
+    /// a launch reads the same map and a second build would be 6 ms for nothing.</summary>
+    private static (FieldNav nav, float[] force) picture(World world, int faction)
     {
-        var e = world.ecs;
-        var st = state_of(world);
-        var k = key(world, eid);
-        st.raid_retry[k] = RESCUE;
-        var slot = e.slot(eid);
-        if (!slot.ok) return;
-        var b = slot.a;
-        int row = slot.row;
-        var pos = b.f("pos");
-        float px = pos[row * 3], pz = pos[row * 3 + 2];
-        int goal = b.u8("ai_goal")[row];
-        var town = _town(world, goal);
-        (float x, float z) end;
-        if (town is not null) end = (town.x, town.z);
-        else end = world.terrain.bases[1 - b.u8("faction")[row]];
-        int i = b.i("path_i")[row];
-        var target = i < path.Count ? path[i] : end;
-        var legs = Paths.plan(world.terrain, NavProfile.of(Defs.ETYPE_MECH), px, pz, target.x, target.z);
-        if (legs.Count >= 2)
-        {
-            // `path[i + 1:]` in Python: an index already past the end of the route
-            // (`_watch_stuck` may have walked it off) simply contributes nothing
-            var np = new List<(float x, float z)>(legs.Count + Math.Max(0, path.Count - i));
-            np.AddRange(legs);
-            for (int q = i + 1; q < path.Count; q++) np.Add(path[q]);
-            st.raid_paths[k] = np;
-            _hand_over(world, eid, k, np);
-        }
-        b.f("raid_stuck")[row] = 0f;
+        if (_pict is { } p && ReferenceEquals(p.world, world) && p.tick == world.tick
+            && p.faction == faction)
+            return (p.nav, p.force);
+        var (nav, force) = _nav(world, faction);
+        _pict = (world, world.tick, faction, nav, force);
+        return (nav, force);
     }
 
-    public static Town? _town(World world, int goal) =>
-        goal >= 0 && goal < world.towns.Count ? world.towns[goal] : null;
-
-    /// <summary>True when this raider has to be briefed again.
-    ///
-    /// Four cases: it has no route at all (a party's second hull is briefed a beat
-    /// after the first); its target is not an enemy town any more and it is still
-    /// marching at it (the front moved while it walked); its hold on the town it
-    /// took has run out; or the enemy holds no towns left, so the base is the
-    /// target.</summary>
-    public static bool _needs_plan(World world, int eid)
-    {
-        var e = world.ecs;
-        var st = state_of(world);
-        if (!st.raid_paths.ContainsKey(key(world, eid))) return true;
-        int state = e.uv("ai_state")[eid];
-        if (state == AiState.HOLD) return e.fv("raid_t")[eid] <= 0f;
-        int goal = e.uv("ai_goal")[eid];
-        if (goal == NO_TOWN) return false;
-        var town = _town(world, goal);
-        if (town is null) return true;
-        return state == AiState.ADVANCE && town.owner == e.uv("faction")[eid];
-    }
-
-    public static void _drive(World world, float dt)
-    {
-        var e = world.ecs;
-        var st = state_of(world);
-        var stuck = e.fv("raid_stuck");
-        foreach (int eid in world.raiders())
-        {
-            var k = key(world, eid);
-            bool ready = !st.raid_retry.TryGetValue(k, out float left) || left <= 0f;
-            if (ready && stuck[eid] > STUCK_REPLAN)
-            {
-                // it is against something the plan did not see: find the way out
-                // where the walls are, before re-planning the whole march
-                _rescue(world, eid, st.raid_paths.TryGetValue(k, out var cur) ? cur : _no_path);
-            }
-            else if (ready && _needs_plan(world, eid))
-            {
-                _replan(world, eid);
-            }
-            _one(world, eid, st.raid_paths.TryGetValue(k, out var path) ? path : _no_path, dt);
-        }
-    }
-
-    /// <summary>One tick of the mission: march the route, then hold the town.
-    ///
-    /// What this writes is an *intent* - the machine follows the route it was handed
-    /// (`_hand_over`), stops where the crew says to stop, and the guns stay the
-    /// engage systems' business, so a raider that runs into something shoots back
-    /// with a full crew instead of walking past it.  Standing still in the ring is
-    /// what takes a town (`Waves._capture`), so ASSAULT is "get inside the ring and
-    /// stop".</summary>
-    public static void _one(World world, int eid, List<(float x, float z)> path, float dt)
-    {
-        var e = world.ecs;
-        var slot = e.slot(eid);
-        if (!slot.ok) return;
-        var b = slot.a;
-        int row = slot.row;
-        var pos = b.f("pos");
-        float px = pos[row * 3], pz = pos[row * 3 + 2];
-        int goal = b.u8("ai_goal")[row];
-        var town = _town(world, goal);
-        int faction = b.u8("faction")[row];
-        float tx, tz, stop;
-        if (town is not null)
-        {
-            tx = town.x; tz = town.z; stop = TOWN_STOP;
-        }
-        else
-        {
-            var (bx, bz) = world.terrain.bases[1 - faction];
-            tx = bx; tz = bz; stop = BASE_STOP;
-        }
-        float speed = Defs.UNIT_DEFS[Defs.ETYPE_MECH].speed;
-
-        _watch_stuck(b, row, dt);
-
-        int i = b.i("path_i")[row];
-        int state = b.u8("ai_state")[row];
-        if (state == AiState.ADVANCE)
-        {
-            // the driver owns the cursor: the mission only has to notice that it
-            // has walked off the end of the route
-            if (i < path.Count)
-            {
-                b.f("nav_speed")[row] = speed;
-                return;
-            }
-            if (_d(tx, tz, px, pz) <= stop)
-            {
-                // the route is done and the ring is underfoot: take the town
-                b.u8("ai_state")[row] = AiState.ASSAULT;
-                b.f("nav_speed")[row] = 0f;
-                return;
-            }
-        }
-        else
-        {
-            // ASSAULT and HOLD are the same move - stay in the ring - and differ
-            // only in what ends them: the capture (a town that is ours) starts the
-            // hold, and the hold runs out into the next target.
-            if (state == AiState.ASSAULT && town is not null && town.owner == faction)
-            {
-                b.u8("ai_state")[row] = AiState.HOLD;
-                b.f("raid_t")[row] = RAID_HOLD;
-            }
-            else if (state == AiState.HOLD)
-            {
-                b.f("raid_t")[row] -= dt;
-            }
-            if (_d(tx, tz, px, pz) <= stop)
-            {
-                b.f("nav_speed")[row] = 0f;
-                return;
-            }
-        }
-        // outside the ring (or the route is done and the ring is still far): walk at
-        // the middle of it and let the machine find the way
-        b.i("nav_route")[row] = -1;
-        b.f("nav_x")[row] = tx;
-        b.f("nav_z")[row] = tz;
-        b.f("nav_speed")[row] = speed;
-    }
-
-    /// <summary>Count the seconds a hull spends pushing at something it cannot pass.
-    ///
-    /// A mech asks for a velocity, `Movement` integrates what the ground allows,
-    /// and the two are in `vel_cmd` and `vel` - so a commanded hull whose real
-    /// speed is a quarter of the command is against a wall, a trunk or a house.
-    /// After `STUCK_SKIP` seconds of that the way point it is heading for is
-    /// abandoned (the grid put it somewhere a 1.9 m mech does not fit), and
-    /// `_needs_plan` replans the whole route after `STUCK_REPLAN`, which is the
-    /// honest fix for a hull that has driven into a court with one way out.</summary>
-    public static void _watch_stuck(Archetype b, int row, float dt)
-    {
-        var cmd = b.f("vel_cmd");
-        var vel = b.f("vel");
-        float want = MathF.Sqrt(cmd[row * 3] * cmd[row * 3] + cmd[row * 3 + 2] * cmd[row * 3 + 2]);
-        float real = MathF.Sqrt(vel[row * 3] * vel[row * 3] + vel[row * 3 + 2] * vel[row * 3 + 2]);
-        var stuck = b.f("raid_stuck");
-        // `STUCK_FAST` keeps the launch out of it: a mech off the mark is under a
-        // quarter of the speed it asked for for the first second or so, and pulling
-        // away from a standstill is not pushing at a wall
-        if (want < 1f || real >= MathF.Min(STUCK_RATE * want, STUCK_FAST))
-        {
-            stuck[row] = 0f;
-            return;
-        }
-        stuck[row] += dt;
-        if (stuck[row] >= STUCK_SKIP)
-        {
-            stuck[row] -= STUCK_SKIP;
-            b.i("path_i")[row] += 1;
-        }
-    }
+    private static (World world, int tick, int faction, FieldNav nav, float[] force)? _pict;
 
     // ------------------------------------------------------------------
     // planning: the enemy picture, the choice of town, the route

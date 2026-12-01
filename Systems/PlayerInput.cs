@@ -8,6 +8,8 @@
 // only thing a weapon or a camera reads.  Driving writes `vel_cmd` - the
 // order, never `vel`, which `Systems/Movement.cs` makes of it.
 
+using Mech.Server.Systems.AI;
+
 namespace Mech.Server.Systems;
 
 public static class PlayerInput
@@ -20,7 +22,6 @@ public static class PlayerInput
         var sight_pitch = e.fv("sight_pitch");
         var trigger = e.uv("trigger");
         var hp = e.fv("hp");
-        var work = e.fv("work_remaining_time");
         float speed = Defs.UNIT_DEFS[Defs.ETYPE_MECH].speed;
 
         foreach (var pl in world.players.Values)
@@ -38,7 +39,7 @@ public static class PlayerInput
             // a rearm job (Systems/Rearm.cs) holds the machine where it stands
             // and kills the triggers: the pilot may still look around, nothing
             // else (a Q pressed during the job is dropped in `Smoke._launch`)
-            bool busy = work[eid] > 0f;
+            bool busy = WorkGate.busy(world, eid);
 
             float mx = pl.in_move.x, mz = pl.in_move.z;
             float mag = busy ? 0f : MathF.Sqrt(mx * mx + mz * mz);

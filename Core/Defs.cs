@@ -1014,6 +1014,52 @@ public static partial class Defs
     }
     public const MasterArm AI_MASTER_ARM = MasterArm.Punch;
 
+    // ------------------------------------------------------------- crew tasks
+    // An AI mech carries its mission in its own components (`Systems/AI/Tasks/`):
+    // one task running, and a fixed FIFO behind it.  The queue is a fixed size
+    // because a component is a fixed shape - a mission that wants more room than
+    // this is a mission with a design problem, and `AiTaskQueue` refuses the
+    // request instead of growing a component.
+    public const int AI_TASK_QUEUE = 4;
+    // m: how close a semantic way point has to come to count as reached.  The
+    // driver's own acceptance radius is `Drive.LEGS_ARRIVE`; this is the mission's
+    // and it is never smaller, so a hull that drives its route confirms it.
+    public const float AI_LEG_ARRIVE = 60.0f;
+    // m of lane one `ADVANCE_LEG` covers.  A lane is 300-odd way points; a task per
+    // way point would be a task per 55 m.
+    public const float AI_LEG_SPAN = 500.0f;
+    // s before a plan that failed is tried again, and s between two attempts of the
+    // same hull
+    public const float AI_PLAN_GAP = 12.0f;
+
+    // ------------------------------------------------------------- supply
+    // A crew that is low on ammunition or damaged goes back for a free, fixed
+    // `AI_SUPPLY_TIME`-second service (`Systems/AI/Supply/`).  It is the pilot's
+    // rearm without the bill: the same gate (`WorkGate`), the same service ring
+    // (`AI_SUPPLY_SERVICE`, the 220 m the shop uses), and none of the trade.
+    public const float AI_SUPPLY_TIME = 10.0f;        // s of service
+    public const float AI_SUPPLY_SERVICE = 220.0f;    // m from an own town or own base
+    // per cent, compared by cross-multiplication so the boundary is exact: at
+    // exactly 20 % of the rack, or exactly 60 % of a pool, a hull keeps working
+    public const int AI_SUPPLY_AMMO_PCT = 20;         // of mag + reserve, per arm
+    public const int AI_SUPPLY_HP_PCT = 60;           // of the hull and of each arm
+
+    // ------------------------------------------------------- far-range manoeuvre
+    // The weave a mech crew walks when it is being shot at from a long way off
+    // (`Systems/AI/Behaviors/AiManeuver.cs`, `Systems/Movement/Mech/CrewDrive.cs`).
+    // It is a *posture*: the route, the way points and the guns are untouched, and
+    // the whole of what it changes is this tick's aim point and speed.  The figures
+    // are conservative on purpose - the weave has to be worth more than the straight
+    // line before it is worth the risk of a machine grinding against a house.
+    public const float AI_MAN_MIN_RANGE = 900f;       // m to the target at which a weave starts
+    public const float AI_MAN_PERIOD = 9.0f;          // s of one full weave
+    public const float AI_MAN_AMP = 45f;              // m of lateral offset at full amplitude
+    public const float AI_MAN_FADE = 220f;            // m: the offset fades to nothing over the last of these
+    public const float AI_MAN_SPEED = 0.25f;          // fraction of speed the weave may add or take
+    public const float AI_MAN_WINDOW = 6.0f;          // s of a progress window
+    public const float AI_MAN_PROGRESS = 40f;         // m net progress a window has to show
+    public const float AI_MAN_GRACE = 1.5f;           // s the weave stays off after a stalled window
+
     // ------------------------------------------------------------------- shop
     // A weapon is bought as "hardware + a full load of ammunition": the hardware is
     // `cost`, the rounds are `ammo_cost` each, and both are listed so the price of a
@@ -1623,7 +1669,7 @@ public static partial class Defs
     // clock of its own instead of the rack's 0.2 s cycle (`Weapons.pull` reads it as
     // `ai_gap`, and only for a crew - a pilot fires his own rack as a burst): at one
     // second a round the sixteen tubes are out in sixteen.  The launch itself is
-    // `Systems/Munitions.cs`.
+    // `Systems/AI/Behaviors/AiDisperse.cs`.
     public const float LOITER_GAP = 1.0f;
     // m: how near an enemy town has to be for a crew's rack to be worth a tube.  It
     // is tighter than the round's own `range` because a munition sent out to the

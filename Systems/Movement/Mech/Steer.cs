@@ -44,7 +44,9 @@ public static partial class Mech
             foreach (var g in world.ecs.groups(MoveColumns.OnMech))
             {
                 var c = new MoveColumns(g);
-                if (g.has(AiTags.CREW)) foreach (var r in c) Drive.legs(world, r, dt);
+                // a crew's machine picks its own aim point (`CrewDrive`) and the
+                // shared legs walk it; a pilot's command is already in `vel_cmd`
+                if (g.has(AiTags.CREW)) foreach (var r in c) CrewDrive.legs(world, r, dt);
                 Integrate.turn_legs(c, dt);
             }
         }

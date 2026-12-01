@@ -1,7 +1,7 @@
 // The columns every crew pass binds, and the geometry a crew shares.
 //
 // A schema declares exactly what its pass reads (`Systems/Flights/Columns.cs` does the same
-// for a round), so a platform difference is a schema difference: `EngageMech`
+// for a round), so a platform difference is a schema difference: `AiFire`
 // binds `arm_hp` because a mech has arms, `EngageVehicle` / `EngageFoot` do not own
 // the buffer at all and cannot read it by accident.  This base carries the part
 // every pass needs - where the crew is, where it looks, what it carries, what it
@@ -27,8 +27,9 @@ public class CrewColumns : Columns<CrewRow>
     public byte[] src = null!;
     /// <summary>Bound where the platform owns arms; null for a man or a carrier.</summary>
     public float[]? arm_hp;
+    public float[]? arm_hpmax;
     public float[] nav_x = null!, nav_z = null!, nav_speed = null!;
-    public int[] mag = null!, target = null!, threat = null!, nav_route = null!;
+    public int[] mag = null!, ammo = null!, target = null!, threat = null!, nav_route = null!;
     public byte[] etype = null!, faction = null!, weapon = null!, trigger = null!;
     public byte[] state = null!, cover = null!, goal = null!, lane = null!;
     // the aperture: where it looks, where it was told to look, which of the
@@ -47,7 +48,7 @@ public class CrewColumns : Columns<CrewRow>
         "pos", "vel", "yaw", "pitch", "sight_yaw", "sight_pitch", "turret_yaw",
         "hp", "hpmax", "ai_timer", "ai_tgt",
         "nav_x", "nav_z", "nav_speed", "nav_route",
-        "mag", "target", "ai_threat",
+        "mag", "ammo", "target", "ai_threat",
         "etype", "faction", "weapon", "trigger", "ai_state", "ai_cover", "ai_goal", "lane",
         "gaze", "gaze_cmd", "gaze_state", "eye", "ai_src",
         "gaze_eye", "gaze_rate", "gaze_fov", "gaze_reach", "gaze_resolve",
@@ -69,9 +70,11 @@ public class CrewColumns : Columns<CrewRow>
         timer = g.f("ai_timer");
         aim_elev = g.f("aim_elev"); tacc = g.f("ai_tacc"); belief = g.f("ai_tgt");
         arm_hp = g.has("arm_hp") ? g.f("arm_hp") : null;
+        arm_hpmax = g.has("arm_hpmax") ? g.f("arm_hpmax") : null;
         nav_x = g.f("nav_x"); nav_z = g.f("nav_z"); nav_speed = g.f("nav_speed");
         nav_route = g.i("nav_route");
-        mag = g.i("mag"); target = g.i("target"); threat = g.i("ai_threat");
+        mag = g.i("mag"); ammo = g.i("ammo");
+        target = g.i("target"); threat = g.i("ai_threat");
         etype = g.u8("etype"); faction = g.u8("faction"); weapon = g.u8("weapon");
         trigger = g.u8("trigger"); state = g.u8("ai_state"); cover = g.u8("ai_cover");
         goal = g.u8("ai_goal"); lane = g.u8("lane");
@@ -164,6 +167,9 @@ public readonly struct CrewRow : IRow<CrewColumns>
     /// <summary>Left arm (0) or right (1).</summary>
     public int weapon_at(int arm) => _c.weapon[i * 2 + arm];
     public int mag_at(int arm) => _c.mag[i * 2 + arm];
+    /// <summary>Rounds in the reload drum behind the belt: the other half of what an
+    /// arm still carries (`Defs.WEAPONS[wid].reserve` is the drum's full figure).</summary>
+    public int ammo_at(int arm) => _c.ammo[i * 2 + arm];
     /// <summary>1 where the platform owns no arms of its own (a man, a carrier): the
     /// arm is not a thing that can be shot off.</summary>
     public float arm_hp_at(int arm) => _c.arm_hp is null ? 1f : _c.arm_hp[i * 2 + arm];

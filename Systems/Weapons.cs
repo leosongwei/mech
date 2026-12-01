@@ -352,10 +352,19 @@ public static class Weapons
         if (kind == 3 && target >= 0)
         {
             var roof = Head.deck(world, target);
-            if (Visibility.source(world, eid, target, roof) != VisibilitySource.None)
+            var src = Visibility.source(world, eid, target, roof);
+            if (src == VisibilitySource.Direct)
             {
                 mem = roof;
                 memv = e.fv("vel").get3(target);
+            }
+            else if (src == VisibilitySource.Datalink
+                     && Datalink.remember(world, e.uv("faction")[eid], target) is { } row)
+            {
+                // the side remembers it but this arm cannot see it: the seed is the last
+                // known track, not the live one
+                mem = Head.deck(row.pos, Head.height_of(world, target));
+                memv = row.vel;
             }
             else if (world.players.TryGetValue(e.iv("owner")[eid], out var shp))
             {

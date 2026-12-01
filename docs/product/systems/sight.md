@@ -91,8 +91,8 @@
 ### 1.7 数据链是这条通路之上的第二层
 
 同阵营共享的接触（谁在表上、活多久、谁能派谁去打）归 [datalink.md](datalink.md)。这里只留
-一条交界：`Visibility.source` 先问 `Sight.clear`，通了就是 `Direct`，不通再问本方表，表里有
-就是 `Datalink`，都没有就是 `None`。所以数据链扩大的是"知道目标存在"，不是物理传播——烟、
+一条交界：`Visibility.source` 先问 `Sight.clear`，通了就是 `Direct`，不通再问本方表——当前看
+见的和还记着的都算 `Datalink`（[datalink.md](datalink.md) §1.5）——都没有就是 `None`。所以数据链扩大的是"知道目标存在"，不是物理传播——烟、
 楼、山脊对激光、导引头与告警器一样有效。
 
 ## 2. 数值表

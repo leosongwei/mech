@@ -105,8 +105,18 @@ public static class Sense
                             seen = VisibilitySource.None;
                         if (seen != VisibilitySource.None)
                         {
-                            // known: the belief is the truth, and the pull is measured
+                            // Known: the belief is refreshed, and the pull is measured.  A
+                            // direct look is the hull itself; a contact the side only
+                            // remembers is the last place anything on the side saw it, and
+                            // that - not where the hull has driven on to - is what the crew
+                            // has (`Systems/Datalink.cs`, `MEMORY`).
                             var tvel = e.fv("vel").get3(tid);
+                            if (seen == VisibilitySource.Datalink
+                                && Datalink.remember(world, r.faction, tid) is { } row)
+                            {
+                                tpos = row.pos;
+                                tvel = row.vel;
+                            }
                             r.believe(tpos, tvel, type);
                             r.source = seen;
                             c.measure_accel(r.index, tid, tvel, dt);
@@ -269,11 +279,11 @@ public static class Sense
         float dy = tpos.y + Defs.UNIT_DEFS[r.belief_type].height * Head.CENTRE_FRAC - r.eye.y;
         float worth = ThreatScore.of(r.belief_type, MathF.Sqrt(dx * dx + dy * dy + dz * dz),
                                      own.sight);
-        if (r.target >= 0 && r.belief_age == 0f && Datalink.known(world, r.faction, r.target))
+        if (r.target >= 0 && r.belief_age == 0f
+            && Datalink.remember(world, r.faction, r.target) is { } row)
         {
-            var truth = world.ecs.fv("pos").get3(r.target);
             var td = Defs.UNIT_DEFS[world.ecs.uv("etype")[r.target]];
-            var at = new Vec3(truth.x, truth.y + td.height * Head.CAST_FRAC, truth.z);
+            var at = new Vec3(row.pos.x, row.pos.y + td.height * Head.CAST_FRAC, row.pos.z);
             if (Visibility.source(world, r.eye, r.faction, r.target, at)
                 == VisibilitySource.Datalink)
                 worth *= DATALINK_THREAT;

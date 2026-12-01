@@ -94,12 +94,14 @@ public static class DatalinkCheck
         byte[] hidden = Netcode.snapshot_bytes(world, view);
         bool no_row = FindUnit(hidden, target) < 0;
         byte[] contacts = Netcode.contacts_bytes(world, Defs.FACTION_RED);
-        bool no_contact = !HasContact(contacts, Defs.ETYPE_APC, Defs.FACTION_BLUE);
+        // the snapshot is an eye and drops it; the minimap is the side's memory and keeps it,
+        // at the place it was last seen, marked stale (`CONTACT_STALE`)
+        bool stale_contact = HasContact(contacts, Defs.ETYPE_APC, Defs.FACTION_BLUE, stale: true);
         bool no_people = !HasContact(contacts, Defs.ETYPE_INF_RIFLE, Defs.FACTION_BLUE);
         bool soft_row = UnitCount(hidden, 4) > 0;
-        Line("filter", $"enemy row {!no_row}, enemy contact {!no_contact}, "
+        Line("filter", $"enemy row {!no_row}, enemy contact remembered {stale_contact}, "
                        + $"infantry contact {!no_people}, ordinary infantry row {soft_row}",
-             no_row && no_contact && no_people && soft_row, ref bad);
+             no_row && stale_contact && no_people && soft_row, ref bad);
 
         e.destroy(puff);
         world.update(DT);
@@ -107,9 +109,9 @@ public static class DatalinkCheck
         int row = FindUnit(shown, target);
         bool linked_row = row >= 0 && (shown[row + 5] & (1 << 6)) != 0;
         bool linked_contact = HasContact(Netcode.contacts_bytes(world, Defs.FACTION_RED),
-                                         Defs.ETYPE_APC, Defs.FACTION_BLUE);
-        Line("restore", $"row {row >= 0}, link bit {linked_row}, minimap {linked_contact}",
-             linked_row && linked_contact, ref bad);
+                                         Defs.ETYPE_APC, Defs.FACTION_BLUE, stale: false);
+        Line("restore", $"row {row >= 0}, link bit {linked_row}, minimap current"
+                        + $" {linked_contact}", linked_row && linked_contact, ref bad);
 
         int friendly = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_RED, tp.x + 80f, tp.z + 80f,
                                         weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
@@ -543,12 +545,27 @@ public static class DatalinkCheck
         bool sent_ok = e.iv("target")[sent[0]] == target && e.iv("target")[sent[1]] == target
                        && Datalink.table(world, Defs.FACTION_RED).get(target)?.drones.Count
                           == Targeting.PER_TARGET;
+        // The minimap is the side's memory: with nothing looking at the hull any more the
+        // contact is still on it - at the place it was last seen, marked stale.  The 3D
+        // snapshot is an eye and never carries it, because a row there travels with the
+        // entity's live position.  The two rounds that were just sent are taken out first,
+        // or their own optics would keep the contact current.
+        var view = new Netcode.SnapshotView { faction = Defs.FACTION_RED, x = tp0.x, z = tp0.z };
+        foreach (int pid in sent) e.destroy(pid);
+        for (int t = 0; t < (int)(Datalink.CURRENT * 30f) + 2; t++) world.update(DT);
+        byte[] contacts = Netcode.contacts_bytes(world, Defs.FACTION_RED);
+        bool on_map = HasContact(contacts, Defs.ETYPE_APC, Defs.FACTION_BLUE, stale: true);
+        var mark = ContactAt(contacts, Defs.ETYPE_APC, Defs.FACTION_BLUE);
+        bool at_last_place = mark.x >= 0f && MathUtil.dist2d(mark.x, mark.z, tp0.x, tp0.z) < 40f;
+        bool off_snapshot = FindUnit(Netcode.snapshot_bytes(world, view), target) < 0;
         // ...and thirty seconds of nobody looking: the row goes, and the rounds on it die
         // with it - a contact that is forgotten is a contact whose entry, and whose list,
         // the side no longer has
-        foreach (int pid in sent) e.destroy(pid);
         for (int t = 0; t < (int)(Datalink.MEMORY * 30f) + 2; t++) world.update(DT);
         bool forgot = Datalink.remember(world, Defs.FACTION_RED, target) is null;
+        // ...and it is off the map with it
+        bool gone = !HasContact(Netcode.contacts_bytes(world, Defs.FACTION_RED), Defs.ETYPE_APC,
+                                Defs.FACTION_BLUE);
         // the hull comes back.  Two rounds are already on it from the entry that was
         // forgotten (here they are started holding it, because what this row measures is the
         // accounting): the fresh entry takes two more, and now four are hunting one hull
@@ -556,6 +573,7 @@ public static class DatalinkCheck
         world.update(DT);
         var fresh0 = Datalink.table(world, Defs.FACTION_RED).get(target);
         bool empty = fresh0 is not null && fresh0.drones.Count == 0;
+
         var old = new List<int>();
         for (int k = 0; k < 2; k++)
         {
@@ -584,6 +602,10 @@ public static class DatalinkCheck
                             + $" {forgot}, back with an empty list {empty}: "
                             + $"{fresh?.drones.Count ?? -1} listed / {chasing} chasing",
              stale && placed && sent_ok && forgot && empty && four, ref bad);
+        Line("link-map", $"on the minimap while remembered {on_map} at the place it was"
+                         + $" last seen {at_last_place}, not in the 3D snapshot"
+                         + $" {off_snapshot}, off the map once forgotten {gone}",
+             on_map && at_last_place && off_snapshot && gone, ref bad);
         e.validate();
     }
 
@@ -701,11 +723,29 @@ public static class DatalinkCheck
     private static int UnitCount(byte[] buf, int cls) =>
         BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(Netcode.CLOCK + cls * 2));
 
-    private static bool HasContact(byte[] buf, int etype, int faction)
+    private static bool HasContact(byte[] buf, int etype, int faction, bool? stale = null)
     {
         for (int off = 0; off < buf.Length; off += Netcode.CONTACT_STRIDE)
-            if (buf[off + 4] == faction && buf[off + 5] == etype) return true;
+        {
+            if (buf[off + 4] != faction) continue;
+            int raw = buf[off + 5];
+            bool remembered = (raw & Netcode.CONTACT_STALE) != 0;
+            if ((raw & 0x7f) != etype) continue;
+            if (stale is null || stale.Value == remembered) return true;
+        }
         return false;
+    }
+
+    /// <summary>Where a contact point sits, in metres.</summary>
+    private static Vec3 ContactAt(byte[] buf, int etype, int faction)
+    {
+        for (int off = 0; off < buf.Length; off += Netcode.CONTACT_STRIDE)
+            if (buf[off + 4] == faction && (buf[off + 5] & 0x7f) == etype)
+                return new Vec3(BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(off))
+                                * Netcode.CONTACT_QUANT, 0f,
+                                BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(off + 2))
+                                * Netcode.CONTACT_QUANT);
+        return new Vec3(-1f, 0f, -1f);
     }
 
     private static void Clean(World world)

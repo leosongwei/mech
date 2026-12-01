@@ -116,11 +116,15 @@ export class View {
     if (nContacts > 0) {
       const contacts = new Array(nContacts);
       for (let k = 0; k < nContacts; k++) {
+        const raw = dv.getUint8(off + 5);
         contacts[k] = {
           x: dv.getUint16(off, true) * CONTACT_QUANT,
           z: dv.getUint16(off + 2, true) * CONTACT_QUANT,
           faction: dv.getUint8(off + 4),
-          etype: dv.getUint8(off + 5),
+          etype: raw & 0x7f,
+          // the side is remembering where this one was, not looking at it: the point is
+          // the last place it was seen (`CONTACT_STALE`)
+          stale: (raw & 0x80) !== 0,
         };
         off += CONTACT_STRIDE;
       }

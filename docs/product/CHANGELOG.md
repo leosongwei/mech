@@ -32,6 +32,9 @@
 - **派不上的一发不再一直朝前飞**：盘旋中被派去打一台在正后方的车时改飞一条转弯（比例导引在
   正后方要不到任何东西），盘旋圆心也被夹在地图边缘以内（2 个盘旋半径），弹不会飞进地图边界
   自毁。
+- **这份记忆是整方共用的**：小地图在 30 s 内继续画着记着的接触（位置是最后被看到的地方，画
+  得淡一些），机组、轮盘与火控也拿它当证据——只是用的是表里的最后已知点，不是那台车此刻的
+  真身。3D 画面里看不到它：那一条行带的是当前位置，发出去等于给了一双没有的眼睛。
 - 涉及页面：[systems/datalink.md](systems/datalink.md)（新页）、[systems/sight.md](systems/sight.md)
   §1.7、[systems/seekers.md](systems/seekers.md) §1.4/§1.6、[systems/flight.md](systems/flight.md)
   §1.6、[systems/ai.md](systems/ai.md) §1.3.1、[modes/battle.md](modes/battle.md) §1.6、

@@ -47,10 +47,15 @@ public static class Link
                 {
                     int target = ids[k];
                     if (!e.is_alive(target) || r.faction == Scan.faction_of(world, target)
-                        || !Datalink.known(world, r.faction, target)) continue;
+                        || Datalink.remember(world, r.faction, target) is not { } row) continue;
                     int type = etype[target];
                     if (want != null && Array.IndexOf(want, type) < 0) continue;
-                    var tpos = new Vec3(points[k * 3], points[k * 3 + 1], points[k * 3 + 2]);
+                    // the bearing is to the point the side has: the hull itself while
+                    // somebody is looking at it, the place it was last seen while it is only
+                    // remembered
+                    var tpos = Datalink.known(world, r.faction, target)
+                        ? new Vec3(points[k * 3], points[k * 3 + 1], points[k * 3 + 2])
+                        : row.pos;
                     float h = Head.height_of(world, target);
                     float dx = tpos.x - r.eye.x, dy = tpos.y + h * Head.CENTRE_FRAC - r.eye.y;
                     float dz = tpos.z - r.eye.z;

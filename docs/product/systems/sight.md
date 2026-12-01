@@ -1,9 +1,9 @@
-# 视线与数据链：物理通路和共享观察
+# 视线：物理通路
 
 > **读者**：机制维护者
-> **一句话**：`Sight.clear` 回答一条物理视线有没有被挡住；车辆数据链在它之上增加同阵营共享的当前光学接触，但不改变激光、弹体通路或导引头的物理判定。
-> **数值出处**：`Systems/Sight.cs`（`LOS_STEP` / `clear` / `why`）、`Systems/Datalink.cs`（`RANGE` / `CONE`）、`Systems/Visibility.cs`、`Core/Terrain.cs`（`los` / `_march` / `_canopies` / `_trunk_hit`）、`Systems/Smoke.cs`（`blocks`）、`Systems/Beams.cs`（`painting` / `_body_hit`）、`Core/Defs.cs`（`SMOKE_FLAT` / `LASER_SPHERE` / `LASER_RANGE` / `BEAM_*`）；客户端镜像在 `frontend/src/map/sight.js`
-> **核对**：1.45.1 / 2026-11-26
+> **一句话**：`Sight.clear` 回答一条物理视线有没有被挡住；共享观察（数据链）在这条通路之上，但不改变激光、弹体通路或导引头的物理判定。
+> **数值出处**：`Systems/Sight.cs`（`LOS_STEP` / `clear` / `why`）、`Core/Terrain.cs`（`los` / `_march` / `_canopies` / `_trunk_hit`）、`Systems/Smoke.cs`（`blocks`）、`Systems/Beams.cs`（`painting` / `_body_hit`）、`Core/Defs.cs`（`SMOKE_FLAT` / `LASER_SPHERE` / `LASER_RANGE` / `BEAM_*`）；客户端镜像在 `frontend/src/map/sight.js`
+> **核对**：1.48.0 / 2026-11-30
 
 ## 1. 规则
 
@@ -54,7 +54,7 @@
 * 判定是**线段与椭球求交**，用这一帧的真实半径（起爆约 1 s 长到九成），所以一个刚炸开
   的烟球挡得比半秒后少；
 * 一次拉烟会切断被挡住的物理观察与红外导引头刷新，也会关掉别人的激光；同阵营数据链
-  仍可由另一名观察者维持这条接触（§1.7）。
+  仍可由另一名观察者维持这条接触（[datalink.md](datalink.md) §1.2）。
 
 ### 1.5 激光是光：判定球
 
@@ -83,43 +83,23 @@
 | 驾束弹接收激光 | 只问发射机到弹体的物理视线（一道山脊就切得断），见 [flight.md](flight.md) |
 | `beam_lit` 与激光告警 | 只问激光到目标车体的物理通路，见 [rwr.md](rwr.md) |
 | 攻顶弹出膛后的重捕 | 只问弹体出发的物理视线，见 [seekers.md](seekers.md) |
-| 车辆数据链观察者 | 4 km 内、机身前方 ±40° 锥内，再调用 `Sight.clear` |
+| 车辆数据链观察者 | 4 km 内、机身前方 ±40° 锥内，再调用 `Sight.clear`，见 [datalink.md](datalink.md) §1.2 |
 
 **弹道预测走的是另一套。** 客户端算落点与提前量用的是弹丸自己的规则：挡它的是地面、
 屋顶和树干。两套规则各有各的函数，唯一的约定是两端一份不差（见 [firecontrol.md](firecontrol.md)）。
 
-### 1.7 数据链：当前观察的并集
+### 1.7 数据链是这条通路之上的第二层
 
-* 存活 MECH 与 APC 都是车辆光学观察者，观察半径统一为 **4 km**，方向为机身前方
-  **±40°（共 80°）** 的水平锥。玩家机体看 `sight_yaw`，AI 机组看它的观瞄头（`gaze` 的方位
-  格），APC 看 `turret_yaw`，脚本傀儡看 `sight_yaw`；探测不依赖屏幕实际 FOV 或瞄准倍率。
-* 观察对象是敌对 MECH、APC，以及空中的弹——无制导火箭、SACLOS、攻顶弹与游荡弹药。**弹比车多一道门**：
-  车辆只要在锥内通视就算观察，弹还要观察者自己的雷达解出它（多普勒 `d² ≤ K·v_closing`），
-  因为在锥里看得见一发掠过的弹并不等于知道它在哪。步兵不观察、也不上报；平民、残骸、
-  指挥部与碉堡不进入车辆数据链。
-* **制导弹药也在上报**：游荡弹药与攻顶弹每刷新一次凝视点，就把那台车写进本阵营的并集
-  （`Datalink.report`），条目在最后一 tick 刷新后两 tick 内有效——弹一直看着就一直有效，
-  一断就自己过期。于是"这发弹正在打的车"对本方机组是可用情报（带攻顶弹的机组可以从链路
-  接手）。反方向只有一半：数据链**续不了**弹去换一台车（重捕只要弹自己的视线），但它**续得上
-  发射车点名的那一台**——对一发已经带着 id 的弹，本方对那台车的当前观察与它自己的观察等价
-  （[seekers.md](seekers.md) §1.3）。
-* 每个 tick 先清空 `link_seen`，再由本 tick 的观察者重建（弹的条目按上一条的寿命另算，
-  不随清空消失）。任意同阵营观察者仍能直接观察，
-  接触就有效；所有观察者都失去视线，接触在当 tick 失效，不额外保留 TTL。
-* `link_seen_tick[faction]` 保留该阵营最后一次成功观察的 `world.tick`，只用于诊断；当前
-  有效性由 `link_seen` 决定。红、蓝两槽独立，多名观察者取并集。
-* 友军位置始终共享，不需要另一台车先观察到。`Visibility.source` 先判直接视线，再判当前
-  数据链；两者都有时来源为 `Direct`。
-* 数据链扩大的是"知道目标存在"，不是物理传播。快照与小地图的过滤口径归
-  [net.md](net.md)，目标显示归 [../hud/aim.md](../hud/aim.md)。
+同阵营共享的接触（谁在表上、活多久、谁能派谁去打）归 [datalink.md](datalink.md)。这里只留
+一条交界：`Visibility.source` 先问 `Sight.clear`，通了就是 `Direct`，不通再问本方表——当前看
+见的和还记着的都算 `Datalink`（[datalink.md](datalink.md) §1.5）——都没有就是 `None`。所以数据链扩大的是"知道目标存在"，不是物理传播——烟、
+楼、山脊对激光、导引头与告警器一样有效。
 
 ## 2. 数值表
 
 | 常数 | 值 | 含义 |
 | --- | --- | --- |
 | `LOS_STEP` | 8 m | 视线每步的采样间距（半格）；地形与建筑按它走，树冠与树干按它求交 |
-| `Datalink.RANGE` | 4000 m | 车辆光学观察与 AI 数据链检查的最大距离 |
-| `Datalink.CONE` | ±40° | 车辆观察的水平前锥，总宽 80° |
 | 树高 | 10–18 m | 每棵树自己的抽样值，决定冠幅与树干高 |
 | 树干 | `r` 0.35–0.6 m，`h` ≈ 全树 40 % | 车体与弹丸的实体 |
 | 阔叶冠 | 球，半径 ≈ 全树 40 % ×(0.85–1.15)，中心在半高处 | 遮挡体 |

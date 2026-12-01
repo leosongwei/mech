@@ -97,6 +97,9 @@ public static class Mortality
         }
 
         _leave_wreck(world, dd?.wreck, faction, pos, e.fv("yaw")[eid]);
+        // ...and the side stops knowing about it in the same breath: the id this frees is
+        // the next one `_alloc` hands out (`Datalink.forget`)
+        Datalink.forget(world, eid);
         e.destroy(eid);
         if (blast is not null)
         {
@@ -149,6 +152,7 @@ public static class Mortality
         world.emit("intercept", ("x", pos.x), ("y", pos.y), ("z", pos.z),
                    ("proj", eid), ("wid", wd?.wid ?? 0), ("pid", pid), ("firer", firer),
                    ("faction", (int)e.uv("faction")[eid]));
+        Datalink.forget(world, eid);
         e.destroy(eid);
     }
 

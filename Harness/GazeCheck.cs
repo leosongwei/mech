@@ -415,45 +415,61 @@ public static class GazeCheck
             Clean(world, -1);
         }
 
-        // ---- datalink-memory: the current bit clears with its last observer; the
-        // belief walks for Crew.MEMORY instead of receiving a hidden TTL refresh ----
+        // ---- datalink-memory: a contact the side remembers is a point the crew keeps,
+        // and the hull driving away from it does not move the crew's aim ----
         {
             int crew = Crew(world, sx, sz, link: true);
             Clean(world, crew);
-            var (target, observer, _) = LinkTarget(world, crew, 0f, 1500f);
+            var (target, observer, puff) = LinkTarget(world, crew, 0f, 1500f);
             float t = 0f;
+            // the screen is a puff and a puff burns out in seconds: this row runs for the
+            // table's whole memory, so it is held up for the duration
             while (t < 5f && e.iv("target")[crew] != target)
             {
+                e.fv("smoke_t")[puff] = Defs.SMOKE_LIFE;
                 Step(world, crew); t += DT;
             }
             bool acquired = e.iv("target")[crew] == target;
             var remembered = new Vec3(e.fv("ai_tgt").get(crew, 0), e.fv("ai_tgt").get(crew, 1),
                                       e.fv("ai_tgt").get(crew, 2));
             e.destroy(observer);
+            // nobody is looking at it any more: the row stops being *current* a report's
+            // worth of ticks later, and the hull is moved 100 m once it has - the crew must
+            // not take that position, because the side cannot see it (`Datalink.MEMORY`)
+            for (int k = 0; k < 8 && Datalink.known(world, Defs.FACTION_RED, target); k++)
+            {
+                e.fv("smoke_t")[puff] = Defs.SMOKE_LIFE;
+                Step(world, crew);
+            }
             var truth = e.fv("pos").get3(target);
             e.fv("pos").set3(target, truth.x + 100f, truth.y, truth.z);
             e.fv("vel").set3(target, 0f, 0f, 0f);
             e.fv("vel_cmd").set3(target, 0f, 0f, 0f);
             float memory_t = 0f;
-            while (memory_t < 0.75f)
-            {
-                Step(world, crew); memory_t += DT;
-            }
-            bool dropped = !Datalink.known(world, Defs.FACTION_RED, target);
-            var walked = new Vec3(e.fv("ai_tgt").get(crew, 0), e.fv("ai_tgt").get(crew, 1),
-                                  e.fv("ai_tgt").get(crew, 2));
-            bool walking = e.iv("target")[crew] == target && e.fv("ai_tgt").get(crew, 6) >= 0.5f
-                           && MathUtil.dist(walked, remembered) < 0.01f;
-            float walked_age = e.fv("ai_tgt").get(crew, 6);
             while (memory_t < 3.5f)
             {
+                e.fv("smoke_t")[puff] = Defs.SMOKE_LIFE;
+                Step(world, crew); memory_t += DT;
+            }
+            var held = new Vec3(e.fv("ai_tgt").get(crew, 0), e.fv("ai_tgt").get(crew, 1),
+                                e.fv("ai_tgt").get(crew, 2));
+            bool still_current = Datalink.known(world, Defs.FACTION_RED, target);
+            // the crew still has it, at the place the side last saw it - not where it went
+            bool on_memory = e.iv("target")[crew] == target
+                             && e.uv("ai_src")[crew] == (byte)VisibilitySource.Datalink
+                             && MathUtil.dist(held, remembered) < 0.01f;
+            // ...and `MEMORY` seconds after the last look the side forgets it, so does the crew
+            // ...plus the crew's own `Crew.MEMORY` of walking after the side forgot it
+            while (memory_t < Datalink.MEMORY + 3f)
+            {
+                e.fv("smoke_t")[puff] = Defs.SMOKE_LIFE;
                 Step(world, crew); memory_t += DT;
             }
             bool forgot = e.iv("target")[crew] < 0 && e.fv("ai_tgt").get(crew, 7) < 0.5f;
-            Line("link-memory", $"acquired {acquired}, link dropped {dropped}, walked"
-                                 + $" {walking} at {walked_age:0.00} s,"
-                                 + $" forgot by {memory_t:0.00} s {forgot}",
-                 acquired && dropped && walking && forgot, ref bad);
+            Line("link-memory", $"acquired {acquired}, not current {!still_current}, held on"
+                                 + $" the remembered point {on_memory}, forgot by"
+                                 + $" {memory_t:0.0} s {forgot}",
+                 acquired && !still_current && on_memory && forgot, ref bad);
             Clean(world, -1);
         }
 

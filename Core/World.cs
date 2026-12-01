@@ -111,8 +111,10 @@ public sealed class World
     // the alarm pass's reused tables (`Systems/AI/Suppress.cs`): one set per world, so
     // a tick allocates nothing once they have grown
     public Systems.AI.SuppressScratch? suppress;
-    // guided rounds directly observed by each faction's vehicles this tick
-    public readonly HashSet<int>[] linked_missiles = { new(), new() };
+    // what each side knows (`Core/Link.cs`): one table per faction, rebuilt every tick
+    // by `Systems/Datalink.cs`, read by the sight wheel, the fire control, the wire,
+    // the loitering munitions' target assignment and the loiter spacing
+    public readonly LinkTable[] links = { new(), new() };
     // this tick's "who is out there", by entity id (`Systems/Sight/Scan.cs`): the
     // faction of every hull that may be fought (-1 for anything else), its type, and
     // whether an IR seeker can lock it.  Rebuilt on the first sight question of the
@@ -121,10 +123,6 @@ public sealed class World
     public byte[] scan_etype = Array.Empty<byte>();
     public byte[] scan_lock = Array.Empty<byte>();
     public int scan_tick = -1;
-    // guided rounds' own sightings, by (faction, hull): the outbound half of the shared
-    // picture (`Systems/Datalink.cs::report`).  A round renews its entry every tick it
-    // holds the hull, so an entry ages out by itself when the look stops
-    public readonly Dictionary<(int faction, int target), float> munition_sight = new();
     public int[] lane_routes = Array.Empty<int>();
     public List<List<(float x, float z)>> lanes;
     public List<List<(float x, float z)>> lanes_rev;
@@ -203,6 +201,11 @@ public sealed class World
         systems = new List<Action<World, float>>
         {
             Systems.Rearm.run, Systems.PlayerInput.run, Systems.Datalink.run,
+            // the picture is this tick's, so the side's decisions are made off it before
+            // anything reads a lock: which round goes after which contact, and where the
+            // rounds with nothing to do really circle (`Systems/Targeting.cs`,
+            // `Systems/Spacing.cs`)
+            Systems.Targeting.run, Systems.Spacing.run,
         };
         systems.AddRange(mode_mod.pre_systems());
         // the crews have said where they are looking (player_input, the mode's
@@ -248,6 +251,10 @@ public sealed class World
             // systems ran in the AI block, before the crews aimed (`Systems/Sight/`)
             Systems.Flights.SeekerStare.run, Systems.Flights.LoiterSearch.run,
             Systems.Slew.round, Systems.Seeker.run,
+            // ...and what a round does with the aperture that came out: a top attack
+            // re-picks a hull for itself, a loitering munition reports what it sees and
+            // leaves the picking to the side (`Systems/Acquire.cs`, `Systems/Recon.cs`)
+            Systems.Acquire.run, Systems.Recon.run,
             // what a guided round wants this tick, in the wing's units: no demand
             // for an unguided rocket, which is why it has no pass here.  The loiter
             // round is the one that also searches: its law takes the lock it flies at
@@ -318,7 +325,6 @@ public sealed class World
         // a launcher that can fire a beam rider carries the laser's four channels
         // (`Systems/Beams.cs`), declared by the type the same way `arms` is
         if (d.tags.Contains("designator")) comps.AddRange(Components.BEAM_COMPS);
-        if (d.tags.Contains("datalink")) comps.AddRange(Components.DATALINK_COMPS);
         // the invariant a system may rely on (Components.cs): everything that
         // moves owns a place and a velocity, and a hull owns the intent too.
         // Asserted at the factory so a new entity type that forgets one dies at
@@ -446,8 +452,9 @@ public sealed class World
     /// its id can already belong to the wreck it left.</summary>
     /// <param name="beam">the designator channel a beam rider rides
     /// (`Systems/Beams.cs`), -1 for a round nobody is steering.</param>
-    /// <param name="orbit">the point a loitering round circles, written once here for
-    /// the round's whole life (`Systems/Flights/Drone.cs`).</param>
+    /// <param name="orbit">the point a loitering round is told to circle, seeded here and
+    /// moved only when a target of its own vanishes (`Systems/Seeker.cs`).  The point it
+    /// really circles starts here too and is then pushed aside by `Systems/Spacing.cs`.</param>
     public int spawn_round(int src, int faction, int wid, int kind, Vec3 pos, Vec3 vel,
                            float life, int target, int beam = -1,
                            Vec3? mem = null, Vec3? memVel = null, Vec3? orbit = null)
@@ -515,7 +522,11 @@ public sealed class World
             e.fv("gaze_resolve")[pid] = drone ? Defs.DRONE_SIGHT_AREA : 0f;
             e.fv("gaze_eye").set3(pid, pos);
         }
-        if (orbit is not null) e.fv("orbit").set3(pid, orbit.Value);
+        if (orbit is not null)
+        {
+            e.fv("orbit").set3(pid, orbit.Value);
+            e.fv("orbit_act").set3(pid, orbit.Value);
+        }
         if (pooled)
         {
             e.fv("hp")[pid] = wd.aim_hp;

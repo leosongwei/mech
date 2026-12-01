@@ -64,8 +64,6 @@ public static class Components
         // has and a machine that cannot has nothing of
         ecs.register("designator", Kind.U8);
         ecs.register("datalink", Kind.U8);               // a vehicle that observes and shares armour contacts
-        ecs.register("link_seen", Kind.U8, 2, 0);        // current direct observation, by faction
-        ecs.register("link_seen_tick", Kind.I, 2, -1);   // last direct observation tick, by faction
         ecs.register("person", Kind.U8);                // a man on foot: a prox fuse goes off on him
         ecs.register("invulnerable", Kind.U8);          // rounds stop, damage does nothing
         // what it is *called*: an index into `World.names`, 0 for a hull with no
@@ -316,11 +314,16 @@ public static class Components
         ecs.register("tgt_vel", Kind.F, 3, 0.0);
 
         // ---- loitering munition -----------------------------------------
-        // The point a loitering round circles for its whole life, written once at the
-        // muzzle and never again (`Systems/Weapons.cs::fire`).  The horizontal pair
-        // is the whole of it - x and z - because the height it flies at is the
-        // terrain's, not a stored one: the ground under it is sampled every tick.
+        // Where a loitering round circles, in two rows because the two answers have two
+        // writers.  `orbit` is what the round was *told*: the ground its launcher aimed
+        // at, or the spot a target of its own vanished from (`Systems/Seeker.cs`).
+        // `orbit_act` is where it really circles, which is `orbit` after the side's other
+        // rounds have pushed it aside (`Systems/Spacing.cs`) - so the guidance law reads
+        // one column and the decision "who loiters where" stays out of it.  The
+        // horizontal pair is the whole of both - x and z - because the height a round
+        // flies at is the terrain's, not a stored one.
         ecs.register("orbit", Kind.F, 3, 0.0);
+        ecs.register("orbit_act", Kind.F, 3, 0.0);
 
         // ---- airframe ---------------------------------------------------
         // The state one tick of a winged round's flight is made of: an acceleration
@@ -398,9 +401,6 @@ public static class Components
         "beam_tgt", "beam_age", "beam_seen", "beam_mem",
         "beam_vel", "beam_acc", "beam_pv", "beam_ok", "beam_lit",
     };
-
-    /// <summary>Current and last direct observation by each faction, owned by vehicles.</summary>
-    public static readonly string[] DATALINK_COMPS = { "link_seen", "link_seen_tick" };
 
     /// <summary>...and the one byte a beam rider needs to know which line of the
     /// laser it is riding (`Systems/Flights/Saclos.cs`).</summary>
@@ -480,11 +480,11 @@ public static class Components
         "acc", "a_dir", "a_want", "vhat", "q", "cl", "nose",
     };
 
-    /// <summary>What a loitering round owns beyond its airframe: the point it
-    /// circles (`Systems/Flights/Drone.cs`).  One column is the whole of its private
-    /// state - the scan phase comes from `proj_age` and the height from the terrain,
-    /// so neither is stored.</summary>
-    public static readonly string[] DRONE_COMPS = { "orbit" };
+    /// <summary>What a loitering round owns beyond its airframe: the point it was told to
+    /// circle and the point it circles (`Systems/Flights/Drone.cs`, `Systems/Spacing.cs`).
+    /// Two columns are the whole of its private state - the scan phase comes from
+    /// `proj_age` and the height from the terrain, so neither is stored.</summary>
+    public static readonly string[] DRONE_COMPS = { "orbit", "orbit_act" };
 
     public static readonly string[] CANISTER_COMPS = {
         "pos", "vel", "smoke_r", "smoke_t", "smoke_s", "canister",

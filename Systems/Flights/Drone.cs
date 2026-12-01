@@ -8,8 +8,8 @@ using Microsoft.Extensions.Logging;
 // is the motor: how far open it is.  Everything else in the flight block is the
 // airframe the other three winged rounds already fly - airflow, angle of attack,
 // lift, drag, gravity and the one integration - and none of it changes for this
-// kind: what a munition is, is the columns it owns (`orbit`) and the tag it carries
-// (`drone`).
+// kind: what a munition is, is the columns it owns (`orbit`, `orbit_act`) and the tag
+// it carries (`drone`).
 //
 // The law has no phase variable.  Four behaviours are read off the state every tick:
 //
@@ -18,8 +18,10 @@ using Microsoft.Extensions.Logging;
 //                  heading on a triangle wave of the round's own age, so the ground
 //                  it sweeps keeps up with the ground it has covered
 //                  (`docs/plans/drone.md` §3.3) and the phase is one number.
-//   * no lock      fly to `orbit`, or round it once inside `DRONE_ORBIT_R`: the
-//                  distance to that point is the whole criterion, not a stored mode.
+//   * no lock      fly to the point it circles - `orbit_act`, the point it was told
+//                  pushed aside by its neighbours (`Systems/Spacing.cs`) - or round it
+//                  once inside `DRONE_ORBIT_R`: the distance to that point is the whole
+//                  criterion, not a stored mode.
 //   * lock, far    pure pursuit of the point the seeker believes in, holding the
 //                  height band.
 //   * lock, close  true proportional navigation inside `pn_r`, three-quarters of a
@@ -45,22 +47,26 @@ public static partial class Flights
     private const float CLIMB_MAX = 10.0f;   // m/s^2 the height channel may ask for
     private const float U_TRIM = 0.66f;   // throttle that holds the cruise
     private const float K_U = 0.15f;      // throttle per m/s of speed deficit
+    // ground track per metre of height still to be lost: the dive opens at a line no
+    // shallower than 1 in 1.5 (34 degrees), where the law it switches to can fly it
+    private const float DIVE_LEAD = 1.5f;
+    private const float K_DIVE = 1.0f;    // 1/s, sink-rate deficit -> demand
 
-    /// <summary>A loitering round's columns: the round's own, plus the point it
-    /// circles, the hull the seeker has taken, and the demand the law writes.
+    /// <summary>A loitering round's columns: the round's own, plus the point it circles
+    /// (told and actual), the hull the seeker has taken, and the demand the law writes.
     /// `OnDrone` is the query, so the other four kinds pay nothing for this
     /// stage.</summary>
     public sealed class DroneColumns : RoundColumns
     {
-        public float[] orbit = null!;
+        public float[] orbit = null!, act = null!;
         public int[] tgt = null!;
         public float[] mem = null!;
         public byte[] stare = null!;
         public float[] adir = null!, awant = null!, tvel = null!;
 
         private static readonly string[] drone_names =
-            Components.Cat(names, "orbit", "target", "tgt_mem", "tgt_vel", "stare_ok",
-                           "a_dir", "a_want");
+            Components.Cat(names, "orbit", "orbit_act", "target", "tgt_mem", "tgt_vel",
+                           "stare_ok", "a_dir", "a_want");
         public static readonly string[] OnDrone = Components.Cat(drone_names, "drone");
 
         public DroneColumns(Group g) : base(g) { }
@@ -70,13 +76,18 @@ public static partial class Flights
         protected override void bind(Group g)
         {
             base.bind(g);
-            orbit = g.f("orbit");
+            orbit = g.f("orbit"); act = g.f("orbit_act");
             tgt = g.i("target"); tvel = g.f("tgt_vel");
             mem = g.f("tgt_mem"); stare = g.u8("stare_ok");
             adir = g.f("a_dir"); awant = g.f("a_want");
         }
 
+        /// <summary>The point this round was told to circle.</summary>
         public Vec3 orbit_at(int i) => new(orbit[i * 3], orbit[i * 3 + 1], orbit[i * 3 + 2]);
+
+        /// <summary>The point it really circles: `orbit` after the side's other rounds
+        /// have pushed it aside.  The guidance law reads this row, never `orbit`.</summary>
+        public Vec3 act_at(int i) => new(act[i * 3], act[i * 3 + 1], act[i * 3 + 2]);
 
         /// <summary>The velocity the stare point walks at, row `i`.</summary>
         public Vec3 tvel_at(int i) => new(tvel[i * 3], tvel[i * 3 + 1], tvel[i * 3 + 2]);
@@ -116,8 +127,26 @@ public static partial class Flights
                         Vec3? spot = c.tgt[r.index] >= 0 ? c.stare_at(r.index) : null;
 
                         // ---- what it wants ------------------------------------
+                        // The dive does not start at a fixed distance.  `pn_r` knows
+                        // nothing about how high the round is or where it is pointed, and
+                        // two geometries have to be paid before the dive is worth
+                        // entering: the ground track still to be turned through, at the
+                        // radius the wing can hold at this speed, and the height still to
+                        // be lost.  Begun inside the turn, the round arrives over its hull
+                        // at two hundred metres with the dive lit - and the dive has no
+                        // height channel, so nothing brings it down.
                         var want = Vec3.zero;
-                        bool dive = spot is not null && _plan(p0, spot.Value) <= wd.pn_r;
+                        float q = 0.5f * Flight.RHO * speed * speed;
+                        float lift_max = lift_accel(wd, q, wd.cl_max);
+                        float window = wd.pn_r;
+                        if (spot is not null)
+                        {
+                            float turn_r = speed * speed / MathF.Max(lift_max, 1e-3f);
+                            float bearing = _bearing_error(p0, vhat, spot.Value);
+                            float agl = MathF.Max(p0.y - spot.Value.y, 0f);
+                            window = MathF.Max(window, turn_r * bearing + agl * DIVE_LEAD);
+                        }
+                        bool dive = spot is not null && _plan(p0, spot.Value) <= window;
                         if (dive)
                         {
                             // the terminal dive: the same law the top attack flies
@@ -127,12 +156,14 @@ public static partial class Flights
                             // curve the flight path - taken out here, or the round
                             // over-dives and arrives in the dirt short of the hull
                             want = _pn_accel(p0, vel, spot!.Value, c.tvel_at(r.index),
-                                             wd.pn_n) + new Vec3(0f, Flight.GRAVITY, 0f);
+                                             wd.pn_n)
+                                   + new Vec3(0f, Flight.GRAVITY
+                                                  - _descent(p0, vhat, speed, spot.Value),
+                                              0f);
                         }
                         else
                         {
-                            want = _cruise(world, p0, vel, spot, c.tvel_at(r.index),
-                                           c.orbit_at(r.index), wd);
+                            want = _cruise(world, p0, vel, spot, c.act_at(r.index), wd);
                         }
 
                         // The wing answers a lift square to the flight path, capped by
@@ -146,8 +177,6 @@ public static partial class Flights
                         // needs survives.  Giving the descent priority in the dive too
                         // was the whole of "it cannot hit a hull that is moving".
                         want = want - vhat * want.dot(vhat);
-                        float q = 0.5f * Flight.RHO * speed * speed;
-                        float lift_max = lift_accel(wd, q, wd.cl_max);
                         if (want.len > lift_max && !dive)
                         {
                             float budget = MathF.Sqrt(MathF.Max(0f, lift_max * lift_max
@@ -187,6 +216,39 @@ public static partial class Flights
             private static float _plan(Vec3 a, Vec3 b)
                 => MathF.Sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z));
 
+            /// <summary>How far round a circle the round still has to go: the angle
+            /// between its ground track and the bearing to `aim`, 0 to pi.</summary>
+            private static float _bearing_error(Vec3 p0, Vec3 vhat, Vec3 aim)
+            {
+                var flat = new Vec3(aim.x - p0.x, 0f, aim.z - p0.z);
+                float d = flat.len;
+                if (d < 1e-3f) return 0f;
+                var want = flat / d;
+                return MathF.Acos(MathUtil.clamp(vhat.x * want.x + vhat.z * want.z, -1f, 1f));
+            }
+
+            /// <summary>The descent the dive owes: the sink rate that arrives at the hull,
+            /// less the sink rate the round has, times `K_DIVE`.  Positive asks the wing to
+            /// put the round down.
+            ///
+            /// Proportional navigation owns the map in the dive and has nothing to say
+            /// about the profile: a round already on a collision course flies straight, so
+            /// a level round whose hull is below keeps its two hundred metres and passes
+            /// over it, turn after turn, with the dive lit the whole way - the rate of
+            /// change of the line is that law's whole command, and on the line there is
+            /// nothing to close.  The rate the profile needs is `height / time-to-go`, and
+            /// this is a first-order match on it, which is what keeps it from running away:
+            /// a round that is sinking too fast asks for less, and one that has arrived
+            /// asks for all the wing has.</summary>
+            private static float _descent(Vec3 p0, Vec3 vhat, float speed, Vec3 aim)
+            {
+                float plan = _plan(p0, aim);
+                if (plan < 1e-3f) return 0f;
+                float horiz = MathF.Max(speed * MathF.Max(vhat.horiz, 1e-3f), 1f);
+                float sink = MathF.Max(p0.y - aim.y, 0f) / MathF.Max(plan / horiz, 1e-3f);
+                return Math.Clamp(K_DIVE * (sink + vhat.y * speed), -CLIMB_MAX, CLIMB_MAX);
+            }
+
             /// <summary>The heading channel: the horizontal lift that closes this
             /// round's track error toward a plan-view direction, sized by
             /// `K_TURN · v · beta` - the same shape `Guidance.Top` turns its pure
@@ -213,7 +275,7 @@ public static partial class Flights
                 return _lift_dir(vhat, want) * (K_TURN * speed * beta);
             }
 
-            /// <summary>Not diving: turn toward `aim` (or round the circle it is
+            /// <summary>Not diving: track the hull on the map (or round the circle it is
             /// already on) and hold the height band.
             ///
             /// The turn is the top attack's own heading channel - the lift direction
@@ -224,7 +286,7 @@ public static partial class Flights
             /// result is one demand: a banking round that is also climbing is exactly
             /// the vector sum of the two, and `lift_max` is what limits it.</summary>
             private static Vec3 _cruise(World world, Vec3 p0, Vec3 vel, Vec3? spot,
-                                        Vec3 tvel, Vec3 orbit, WeaponDef wd)
+                                        Vec3 orbit, WeaponDef wd)
             {
                 float speed = vel.len;
                 var vhat = speed > 1e-3f ? vel / speed : new Vec3(1f, 0f, 0f);
@@ -232,11 +294,17 @@ public static partial class Flights
                 bool circle = spot is null && _plan(p0, orbit) <= Defs.DRONE_ORBIT_R;
                 if (spot is not null)
                 {
-                    // a hull it has taken, still far out: null the rotation of the line
-                    // to it, the same law the dive ends in - turning onto the hull's
-                    // current bearing instead would fly a curve, and at 41.7 m/s the
-                    // curve is most of the motor
-                    a = _pn_level(p0, vel, spot.Value, tvel, wd.pn_n);
+                    // A hull it has taken, still far out: turn the ground track onto its
+                    // bearing.  Proportional navigation cannot fly this leg, because its
+                    // command is sized by the *closing rate*, and a round crossing its
+                    // hull - which is what a loiter is whenever it is told to go anywhere -
+                    // has almost none of one: the law then asks for a tenth of the turn the
+                    // wing has, and the round circles at five hundred metres with the hull
+                    // in plain sight until the battery ends.  The bearing turn has no such
+                    // blind spot and costs a curve where a straight line would have done,
+                    // which is the trade this leg makes: arriving is the whole job.
+                    var flat = new Vec3(spot.Value.x - p0.x, 0f, spot.Value.z - p0.z);
+                    a = _turn(vhat, speed, flat);
                 }
                 else if (circle)
                 {

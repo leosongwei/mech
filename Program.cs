@@ -51,6 +51,17 @@ for (int k = 0; k < args.Length; k++)
 }
 if (check is not null)
 {
+    // A check writes the world's log lines to stdout when `MECH_LOG_LEVEL` names a level,
+    // the same way a server writes them to its log: a round that keeps diving on a hull it
+    // cannot hit leaves no trace in a counter, only in its own DEBUG line
+    var level = Environment.GetEnvironmentVariable("MECH_LOG_LEVEL");
+    if (level is not null)
+        MechLog.factory = LoggerFactory.Create(b =>
+        {
+            b.ClearProviders();
+            b.SetMinimumLevel(LogLevel.Trace);
+            b.AddProvider(new LineLoggerProvider(Server.parse_level(level)));
+        });
     return check switch
     {
         "terrain" => Mech.Server.Harness.TerrainCheck.run(),

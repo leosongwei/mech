@@ -64,6 +64,9 @@ public static class Netcode
     public const int PROJ_STRIDE = 32;
     public const int SMOKE_STRIDE = 32;
     public const int CONTACT_STRIDE = 6;       // minimap point: x, z, faction, etype
+    /// <summary>`etype`'s top bit on a minimap point: the side is remembering where this
+    /// one was, not looking at it (`Systems/Datalink.cs`, `MEMORY`).</summary>
+    public const byte CONTACT_STALE = 0x80;
     // a round leaving / a round landing: kind, wid, id, x, y, z, r, flags.  The
     // position and the radius stay **float32** - they are floats in the world
     // and the wire is not the place to start rounding them; what this row saves
@@ -513,12 +516,25 @@ public static class Netcode
         return dx * dx + dz * dz <= r * r;
     }
 
-    private static bool shared_unit(World world, int faction, Archetype a, int row, int eid)
+    /// <summary>How much of this hull the receiving side has: nothing, a current look at it,
+    /// or the memory of where it was last seen (`Datalink.MEMORY`, 30 s).</summary>
+    private enum Shared { none, current, remembered }
+
+    private static Shared shared(World world, int faction, Archetype a, int row, int eid)
     {
-        if (faction < 0 || !a.has("datalink")) return true;
-        int mine = a.get_u8("faction", row);
-        return mine == faction || Systems.Datalink.known(world, faction, eid);
+        if (faction < 0 || !a.has("datalink")) return Shared.current;
+        if (a.get_u8("faction", row) == faction) return Shared.current;
+        if (Systems.Datalink.known(world, faction, eid)) return Shared.current;
+        return Systems.Datalink.remember(world, faction, eid) is null
+            ? Shared.none : Shared.remembered;
     }
+
+    /// <summary>The snapshot sends a hull only while the side is looking at it: those rows
+    /// carry the entity's live position, so a remembered one would be an eye nobody has.
+    /// The memory travels on the minimap instead, at the place it was last seen
+    /// (`contacts_bytes`).</summary>
+    private static bool shared_unit(World world, int faction, Archetype a, int row, int eid)
+        => shared(world, faction, a, row, eid) == Shared.current;
 
     /// <summary>The minimap's faction-filtered contact list.  Armour is shared only
     /// while a vehicle of the receiving faction observes it; people never travel on
@@ -538,11 +554,23 @@ public static class Netcode
             int r = slot.row;
             int et = a.has("etype") ? a.get_u8("etype", r) : 0;
             if (et == Defs.ETYPE_CIV || et == Defs.ETYPE_CORPSE || a.has("person")) continue;
-            if (!shared_unit(world, faction, a, r, eid)) continue;
-            _w16(s, off + 0, (int)(a.get_f("pos", r, 0) / CONTACT_QUANT));
-            _w16(s, off + 2, (int)(a.get_f("pos", r, 2) / CONTACT_QUANT));
+            var how = shared(world, faction, a, r, eid);
+            if (how == Shared.none) continue;
+            float x = a.get_f("pos", r, 0), z = a.get_f("pos", r, 2);
+            byte flags = 0;
+            if (how == Shared.remembered)
+            {
+                // the place it was last seen, never where it is now: what is remembered is a
+                // memory, and a hull nobody can see must not report its live position
+                var row = Systems.Datalink.remember(world, faction, eid)!;
+                x = row.pos.x;
+                z = row.pos.z;
+                flags = CONTACT_STALE;
+            }
+            _w16(s, off + 0, (int)(x / CONTACT_QUANT));
+            _w16(s, off + 2, (int)(z / CONTACT_QUANT));
             s[off + 4] = _b(a, r, "faction");
-            s[off + 5] = _b(a, r, "etype");
+            s[off + 5] = (byte)(et | flags);
             off += CONTACT_STRIDE;
         }
         return off == buf.Length ? buf : buf[..off];

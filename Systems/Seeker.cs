@@ -9,32 +9,22 @@
 // stare point keeps walking at that last velocity, and *guidance never notices*: the
 // arc law is handed a point and a velocity, and a stale point is a point like any other.
 //
-// That is the whole of the difference between a missile and a rock, and it is also what
-// makes re-acquisition one question: is there an enemy hull I can see inside my own
-// aperture?  The aperture is the round's sight head (`Systems/Sight/`), the same one a
-// crew carries: `gaze_fov` is 4 degrees for a loitering munition and 3 for a top attack,
-// and the head is held on the stare point by `Flights.SeekerStare`.  The candidates come
-// from the shared scan, so the round and the crew in the same tick answer "who is out
-// there" off one picture.
+// This pass answers one question for every guided round: **the hull I named, do I still
+// know where it is?**  It keeps the lock while an enemy hull with that id is alive and
+// either this round's own sight line or the side's picture reaches it (`Datalink.known`)
+// - a round fired from behind a screen at a hull a friendly vehicle is watching keeps
+// that hull and flies at the truth instead of at a walked guess (`--check datalink:
+// link-volley`).  When it cannot, the id goes, the memory walks, and what happens next
+// is the round's own kind: `Acquire` re-picks a hull for a top attack, `Recon` sends a
+// loitering munition's sightings to the side and leaves the picking to `Targeting`.
 //
-// Two things are this system's own:
+// The traffic out is here too: every refresh of a live hull is reported to the side's
+// table (`Datalink.report`).  A round's sighting is as good as a vehicle's - it sees the
+// hull itself - so "the hull a round is diving on" is intelligence the whole side has.
 //
-//   * **the order** - candidates are ranked by their distance to the *stare point*, not
-//     by angle off the axis.  A salvo is a salvo: four rounds fired at four hulls each
-//     stare at their own walked point, and ordering by angle would herd every one of
-//     them onto whichever hull happens to sit closest to the line - one machine taking
-//     the whole salvo while the other three drive away.  A round that never had a lock
-//     has no stare point and ranks by distance to its own eye instead, which is the
-//     nearest hull in the aperture;
-//   * **the traffic out** - every refresh of a live hull is reported to the faction
-//     datalink (`Datalink.report`).  A round's sighting is as good as a vehicle's: it
-//     sees the hull itself, and what it saw joins the side's shared picture.  The
-//     traffic in does not exist - a round never reads the link to find something, so its
-//     acquisition is its own optics only.
-//
-// A fresh lock is never traded.  The acquire branch only runs when the hull in hand is
-// not being refreshed, so a round 20 m from the hull it is about to hit cannot be
-// seduced by a hull that drives through its aperture.
+// A fresh lock is never traded.  The lock branch runs first and returns, so a round 20 m
+// from the hull it is about to hit cannot be seduced by a hull that drives through its
+// aperture.
 //
 // This is a stage of its own rather than a call inside a guidance law: it runs before
 // the laws in the same tick (`Core/World.cs`), so what a guidance law reads is a lock
@@ -75,6 +65,7 @@ public sealed class SeekerColumns : Flights.RoundColumns
 
     public Vec3 mem_at(int i) => new(mem[i * 3], mem[i * 3 + 1], mem[i * 3 + 2]);
     public Vec3 memv_at(int i) => new(memv[i * 3], memv[i * 3 + 1], memv[i * 3 + 2]);
+    public bool has_mem(int i) => mem[i * 3] != 0f || mem[i * 3 + 1] != 0f || mem[i * 3 + 2] != 0f;
 }
 
 public static class Seeker
@@ -82,9 +73,6 @@ public static class Seeker
     // the smoke module's logger: a missile losing its lock has always been logged here,
     // and the range's smoke test reads the line straight out of the log
     private static readonly ILogger log = MechLog.get("mech.smoke");
-
-    /// <summary>The shared scan's output, reused: one round at a time.</summary>
-    private static Cand[] _cand = new Cand[32];
 
     public static void run(World world, float dt)
     {
@@ -110,105 +98,75 @@ public static class Seeker
         var eye = s.eye_at(i);
         int mine = c.faction[i];
 
-        // ---- the lock we had, if it is still a lock -------------------------
+        // ---- the hull we were given, for as long as the side knows anything --------
         //
-        // "Lock" means the round knows where *the hull its launcher named* is, and the
-        // side's picture counts exactly as its own optics do: a round fired from behind
-        // a screen at a hull a friendly vehicle is watching keeps that hull, and flies
-        // at the truth instead of at a walked guess.  What the datalink may not do is
-        // hand the round a *different* one - that is the acquire branch below, and it
-        // asks for the round's own sight line (`docs/product/systems/seekers.md` §1.4).
+        // Three answers, in this order.  Its own eye: the hull itself, at its place and
+        // velocity as they are now.  The side's memory of it: the last place and velocity
+        // anything on the side saw, which is what every round in the air is flying at the
+        // moment its own line is cut - and, when it is someone else's eye that keeps it
+        // fresh, is the truth.  Nothing: the round's own walked memory, below.
         //
-        // Without this, every round drops its id the moment its own line is cut and
-        // then takes whichever hull it happens to see first, which is what a volley at
-        // two hulls standing together looks like from the ground: every round on one of
-        // them (`--check datalink: link-volley`).
+        // A round holds the hull it was given until that hull dies.  Losing sight of a hull
+        // is not a reason to release it (the side still knows where it was), and there is
+        // nothing for a loitering munition to re-pick: the picking is not its own
+        // (`Systems/Targeting.cs`).
         int tid = c.target[i];
         if (tid >= 0 && Scan.faction_of(world, tid) != mine && e.is_alive(tid))
         {
-            var deck = Head.deck(world, tid);
-            string why = Sight.why(world, eye, deck);
-            if (why.Length == 0 || Datalink.known(world, mine, tid))
+            var live = Head.deck(world, tid);
+            string why = Sight.why(world, eye, live);
+            if (why.Length == 0)
             {
-                _hold(world, c, i, tid, deck, e.fv("vel").get3(tid));
+                // the round sees it: the sighting is as good as a vehicle's, so it goes on
+                // the side's table
+                hold(world, c, i, tid, live, e.fv("vel").get3(tid), report: true);
                 return;
             }
-            // the seeker is blind: log it (the smoke test on the range is read
-            // straight out of the server log, at DEBUG) and fall through to the memory
+            if (Datalink.remember(world, mine, tid) is { } row)
+            {
+                hold(world, c, i, tid, Head.deck(row.pos, Head.height_of(world, tid)),
+                     row.vel, report: false);
+                return;
+            }
+            // nothing on the side has seen it for `Datalink.MEMORY`: log it (the smoke test
+            // on the range is read straight out of the server log, at DEBUG) and fall
+            // through to this round's own memory
             if (log.IsEnabled(LogLevel.Debug))
                 log.LogDebug("seeker of missile {pid} lost the lock on hull {tid}: {why} "
                              + "on the line of sight ({dist:F0} m out, {age:F1} s in the air)",
-                             c.ids[i], tid, why, MathUtil.dist(eye, deck), c.age[i]);
+                             c.ids[i], tid, why, MathUtil.dist(eye, live), c.age[i]);
             world.emit("seeker", ("x", eye.x), ("y", eye.y), ("z", eye.z),
                        ("faction", mine), ("tid", tid), ("proj", c.ids[i]), ("why", why),
-                       ("dist", MathF.Round(MathUtil.dist(eye, deck), 1)));
+                       ("dist", MathF.Round(MathUtil.dist(eye, live), 1)));
         }
 
         // ---- no lock: stare at where the hull should be ---------------------
         c.target[i] = -1;
-        var mem0 = c.mem_at(i);
-        bool any = mem0.x != 0f || mem0.y != 0f || mem0.z != 0f;
-        var anchor = any ? mem0 : eye;
+        bool any = c.has_mem(i);
         if (any)
         {
             // the memory keeps flying the hull, and it is what the next lock is ranked
             // against: the point on the ground this round already believes in
-            var walked = mem0 + c.memv_at(i) * dt;
-            _set3(c.mem, i, walked);
-            anchor = walked;
+            set3(c.mem, i, c.mem_at(i) + c.memv_at(i) * dt);
         }
-
-        // ---- and take whatever enemy it can see in the aperture -------------
-        int found = _acquire(world, c, s, i, anchor, eye, mine);
-        if (found < 0) { c.stare[i] = any ? (byte)1 : (byte)0; return; }
-        var st = Head.deck(world, found);
-        _hold(world, c, i, found, st, e.fv("vel").get3(found));
-        if (log.IsEnabled(LogLevel.Debug))
-            log.LogDebug("munition {pid} found hull {tid} ({dist:F0} m out, "
-                         + "{age:F1} s in the air)", c.ids[i], found, MathUtil.dist(eye, st),
-                         c.age[i]);
-        world.emit("seeker", ("x", eye.x), ("y", eye.y), ("z", eye.z), ("faction", mine),
-                   ("tid", found), ("proj", c.ids[i]), ("why", "scan"),
-                   ("dist", MathF.Round(MathUtil.dist(eye, st), 1)));
+        c.stare[i] = any ? (byte)1 : (byte)0;
     }
 
-    /// <summary>The hull is this round's: the stare point is its deck, the velocity is
-    /// the one it is really travelling at, and the sighting goes into the side's shared
-    /// picture.</summary>
-    private static void _hold(World world, SeekerColumns c, int i, int tid, Vec3 deck,
-                              Vec3 vel)
+    /// <summary>The hull is this round's: the stare point is its deck and the velocity is
+    /// the one it is travelling at.  `report` is whether the point is the round's own
+    /// sighting - only then does it go on the side's table, because a point the side
+    /// already gave the round is not news.</summary>
+    public static void hold(World world, SeekerColumns c, int i, int tid, Vec3 deck,
+                            Vec3 vel, bool report)
     {
         c.target[i] = tid;
-        _set3(c.mem, i, deck);
-        _set3(c.memv, i, vel);
+        set3(c.mem, i, deck);
+        set3(c.memv, i, vel);
         c.stare[i] = 1;
-        Datalink.report(world, c.faction[i], tid);
+        if (report) Datalink.report(world, c.faction[i], tid);
     }
 
-    /// <summary>The enemy hull this round takes: in the aperture, in sight, and nearest
-    /// to the point the seeker was staring at.  -1 when there is none, and the round
-    /// keeps flying at its memory.</summary>
-    private static int _acquire(World world, SeekerColumns c, SightColumns s, int i,
-                                Vec3 anchor, Vec3 eye, int mine)
-    {
-        var axis = s.axis_at(i);
-        int n = Scan.candidates(world, eye, axis, s.fov[i], s.reach[i], s.resolve[i], mine,
-                                null, true, _cand);
-        int best = -1;
-        float best_off = float.MaxValue;
-        for (int k = 0; k < n; k++)
-        {
-            var cand = _cand[k];
-            float off = MathUtil.dist(cand.deck, anchor);
-            if (off >= best_off) continue;
-            if (!Sight.clear(world, eye, cand.deck)) continue;   // cover is never a target
-            best_off = off;
-            best = cand.id;
-        }
-        return best;
-    }
-
-    private static void _set3(float[] a, int i, Vec3 v)
+    public static void set3(float[] a, int i, Vec3 v)
     {
         a[i * 3] = v.x; a[i * 3 + 1] = v.y; a[i * 3 + 2] = v.z;
     }

@@ -85,9 +85,13 @@ export function minimap(ctx, s, baked) {
   // snapshot itself is a tier sphere around this pilot's eye and would have
   // hidden everything past 2-6 km)
   for (const e of s.contacts || []) {
+    // a remembered contact is drawn where it was last seen, faded: the side knows that
+    // much and no more (`Datalink.MEMORY`, 30 s)
+    ctx.globalAlpha = e.stale ? 0.4 : 1;
     if (e.etype === 5) {
       ctx.fillStyle = '#fff';
       ctx.fillRect(x0 + e.x * kx - 4, y0 + e.z * kz - 4, 8, 8);
+      ctx.globalAlpha = 1;
       continue;
     }
     if (e.etype === 6) continue;
@@ -97,6 +101,7 @@ export function minimap(ctx, s, baked) {
     ctx.fillStyle = FACTION_COLORS[e.faction] ? rgbTrunc(e.faction) : DEFAULT_UNIT;
     ctx.fillRect(px - sz, pz - sz, sz * 2, sz * 2);
   }
+  ctx.globalAlpha = 1;
   // own: the mark points where the pilot is looking, not where the hull happens
   // to be facing - a mech's hull swings after its sight, so the hull's yaw is the
   // machine catching up and the sight's is the heading the pilot is flying

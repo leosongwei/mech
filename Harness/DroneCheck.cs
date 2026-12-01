@@ -36,6 +36,8 @@ public static class DroneCheck
         _transit();
         Console.WriteLine("\n== the circle, five minutes of it ==");
         _loiter();
+        Console.WriteLine("\n== the swarm: eight told to circle one point ==");
+        _swarm();
         Console.WriteLine("\n== the dive ==");
         _dive();
         Console.WriteLine("\n== the crossing hull: what the cruise costs ==");
@@ -51,6 +53,8 @@ public static class DroneCheck
         _launch();
         Console.WriteLine("\n== a hull coming at us ==");
         _head_on();
+        Console.WriteLine("\n== sixteen let go at one hull, then at whatever is left ==");
+        _salvo();
         Console.WriteLine("\n== the trigger: with a ring and without one ==");
         _trigger();
         Console.WriteLine("\n== what a radar sees it by ==");
@@ -174,6 +178,98 @@ public static class DroneCheck
         int n = agl.Count - settled;
         _report_band("loiter", agl.GetRange(settled, n),
                      Min(speeds, settled), Max(speeds, settled));
+    }
+
+
+    /// <summary>Where the side puts the rounds that have nothing to do: `Systems/Spacing.cs`
+    /// on its own, with no flight in the loop.
+    ///
+    /// The question is the algorithm's, not the airframe's: given the centres the rounds
+    /// are told to hold and the centres they hold now, does the answer spread them, and
+    /// does adding a round disturb the ones already there?  So the row spawns the rounds,
+    /// never calls `world.update`, and calls the system directly - the centres move, the
+    /// rounds do not, and what is measured is the centres.
+    ///
+    /// Three answers: eight rounds told one point must end up `SPACE` apart and still
+    /// around that point; a ninth must make a hole rather than a new formation; and two
+    /// flights told points 300 m apart must push each other out, because the spacing is
+    /// the flight's and not one launcher's.
+    /// </summary>
+    private static void _swarm()
+    {
+        var world = _range();
+        var tell = new Vec3(2000f, 0f, 2000f);
+        var ids = new List<int>();
+        for (int k = 0; k < 8; k++) ids.Add(_spawn(world, tell.x, tell.z, tell));
+        _settle(world);
+        var before = _centres(world, ids);
+        float mean = 0f;
+        foreach (var c in before.Values) mean += MathUtil.dist2d(c.x, c.z, tell.x, tell.z);
+        mean /= Math.Max(1, before.Count);
+        // a ninth round arrives over the same town, 300 m off the middle of the flight
+        ids.Add(_spawn(world, tell.x + 300f, tell.z, tell));
+        _settle(world);
+        var after = _centres(world, ids);
+        Console.WriteLine($"8 rounds told one point: nearest centres {_gap(before),4:0} m apart "
+                          + $"(want {Spacing.SPACE:0} m), {mean,4:0} m from the told point");
+        Console.WriteLine($"a 9th joins: the eight already there moved {_moved(before, after),4:0} m, "
+                          + $"nearest centres now {_gap(after):0} m");
+
+        // two flights told points 300 m apart: one spacing for the side, not one per launcher
+        var world2 = _range();
+        var near = new Vec3(2000f, 0f, 2000f);
+        var apart = new Vec3(near.x + 300f, 0f, near.z);
+        var two = new List<int>();
+        for (int k = 0; k < 4; k++) two.Add(_spawn(world2, near.x, near.z, near));
+        for (int k = 0; k < 4; k++) two.Add(_spawn(world2, apart.x, apart.z, apart));
+        _settle(world2);
+        Console.WriteLine($"two flights 300 m apart: nearest centres "
+                          + $"{_gap(_centres(world2, two)):0} m");
+    }
+
+    /// <summary>Let the centres come to rest: the system, called at the tick's own rate
+    /// until the slew limit has had time to spend them all.</summary>
+    private static void _settle(World world)
+    {
+        for (int t = 0; t < 900; t++) Spacing.run(world, DT);
+    }
+
+    private static int _spawn(World world, float x, float z, Vec3 tell)
+    {
+        var p = new Vec3(x, world.terrain.height_at(x, z) + Defs.DRONE_AGL, z);
+        return world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
+                                 new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life, -1,
+                                 orbit: tell);
+    }
+
+    private static Dictionary<int, Vec3> _centres(World world, List<int> ids)
+    {
+        var e = world.ecs;
+        var outv = new Dictionary<int, Vec3>();
+        foreach (int pid in ids)
+            if (e.is_alive(pid)) outv[pid] = e.fv("orbit_act").get3(pid);
+        return outv;
+    }
+
+    /// <summary>How far the rounds that were there before have moved since.</summary>
+    private static float _moved(Dictionary<int, Vec3> before, Dictionary<int, Vec3> after)
+    {
+        float moved = 0f;
+        foreach (var (pid, p) in before)
+            if (after.TryGetValue(pid, out var q)) moved = MathF.Max(moved, MathUtil.dist(p, q));
+        return moved;
+    }
+
+    /// <summary>The closest two centres in the flight, in metres.</summary>
+    private static float _gap(Dictionary<int, Vec3> centres)
+    {
+        float gap = float.MaxValue;
+        var list = new List<Vec3>(centres.Values);
+        for (int i = 0; i < list.Count; i++)
+            for (int j = i + 1; j < list.Count; j++)
+                gap = MathF.Min(gap, MathUtil.dist2d(list[i].x, list[i].z,
+                                                     list[j].x, list[j].z));
+        return gap == float.MaxValue ? 0f : gap;
     }
 
     /// <summary>The dive: a hull under the nose, a lock already carried, and what the
@@ -609,6 +705,180 @@ public static class DroneCheck
             Console.WriteLine("  by time   " + string.Join("  ", byT));
             Console.WriteLine("  by ground " + string.Join("  ", byX));
         }
+    }
+
+    /// <summary>Sixteen rounds out of one rack, and what each of them does with its time.
+    ///
+    /// The range test the pilot ran, twice.
+    ///
+    /// `locked`: the first round with the ring on a hull and the rest of the rack emptied
+    /// at the same hull a few seconds later - the first kills it, the rest are still
+    /// climbing, and what the side owes them is the ground the hull died on as a place to
+    /// circle and the hulls beside it as work.
+    ///
+    /// `unlocked`: sixteen let go at the sky, so every round's own circle is 3 km down the
+    /// lane - here, past the map's edge, which is where a rack fired at nothing in a small
+    /// range lands.  The edge is the point: a centre that far out used to fly the round
+    /// into the wall, and the clamp in `Systems/Spacing.cs` is what keeps it on the
+    /// ground.
+    ///
+    /// Four numbers a line: hulls dead, rounds still in the air, rounds lost against the
+    /// wall, how far the survivors circle from where their targets died, and how close the
+    /// nearest surviving centre is to the map's edge.
+    /// </summary>
+    private static void _salvo()
+    {
+        // locked: one rank 1.5 km east, the sight on it for the whole rack
+        _one_salvo("locked", true, 700f, 1100f, 2200f, 600f);
+        // unlocked: the cross into the sky due east of a hull rank, 3 km of empty air
+        _one_salvo("unlocked", false, 1000f, 500f, 2500f, 500f);
+    }
+
+    private static void _one_salvo(string name, bool locked, float hx, float hz,
+                                   float ox, float oz)
+    {
+        var world = _range();
+        var e = world.ecs;
+        int shooter = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, hx, hz,
+                                       weapons: new[] { WID, WID }, crew: false);
+        // six hulls ranked 200 m apart, in the shooter's cone
+        var hulls = new List<int>();
+        for (int k = 0; k < 6; k++)
+            hulls.Add(world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, ox, oz + k * 200f,
+                                       weapons: new[] { Defs.WID_NONE, Defs.WID_NONE },
+                                       crew: false));
+        Check.aim_east(world, shooter);
+        var rack = e.arch_of(shooter)!;
+        int row = e.row_of(shooter);
+        var rounds = new List<int>();
+        var was = new Dictionary<int, Vec3>();       // round -> where it was last alive
+        var was_hull = new Dictionary<int, Vec3>();  // hull -> where it was last alive
+        var counted = new HashSet<int>();
+        int edge = 0;
+        float secs = 0f;
+        // one round at t=0, the rest of the sixteen every half second from t=3 s: the first
+        // is already on its way down when the rack empties
+        for (int shot = 0; shot < 16; shot++)
+        {
+            float at = shot == 0 ? 0f : 3f + (shot - 1) * 0.5f;
+            while (secs < at) { secs += DT; world.update(DT); }
+            int arm = shot % 2;
+            rack.u8("weapon")[row * 2 + arm] = (byte)WID;
+            rack.i("mag")[row * 2 + arm] = WD.mag;
+            rack.f("cool")[row * 2 + arm] = 0f;
+            // the ring sits on a hull while there is one: once the first is dead it moves
+            // on to the next along, which is what "emptying the rack at the fight" means
+            int aim = locked ? _nearest_alive(world, hulls, shooter) : -1;
+            if (locked && aim < 0) break;
+            _aim(world, shooter, aim);
+            var had = new HashSet<int>(world.projectiles());
+            Weapons.fire(world, shooter, arm, WID, WD, aim);
+            foreach (int pid in world.projectiles())
+                if (!had.Contains(pid))
+                {
+                    rounds.Add(pid);
+                    break;
+                }
+        }
+        // ...and let them all fly it out
+        for (int t = 0; (float)t * DT < 150f; t++)
+        {
+            if (locked) _aim(world, shooter, _nearest_alive(world, hulls, shooter));
+            // an id can belong to the wreck a round left: only a live *round* is tracked
+            foreach (int pid in rounds)
+                if (_still_round(e, pid)) was[pid] = e.fv("pos").get3(pid);
+            foreach (int hull in hulls)
+                if (e.is_alive(hull) && e.has(hull, "etype")) was_hull[hull] = e.fv("pos").get3(hull);
+            world.update(DT);
+            // a round that died with nothing to kill, against the wall, is a round the map
+            // took rather than the enemy
+            foreach (int pid in rounds)
+                if (!_still_round(e, pid) && !counted.Contains(pid)
+                    && was.TryGetValue(pid, out var q) && _at_edge(world, q))
+                {
+                    counted.Add(pid);
+                    edge++;
+                }
+        }
+        int dead = 0;
+        foreach (int hull in hulls)
+            if (!e.is_alive(hull) || !e.has(hull, "etype")) dead++;
+        int flying = 0, hunting = 0;
+        float near_edge = float.MaxValue;
+        var ends = new List<float>();
+        float size_x = world.terrain.w * Terrain.TILE, size_z = world.terrain.d * Terrain.TILE;
+        foreach (int pid in rounds)
+        {
+            if (!e.is_alive(pid)) continue;
+            flying++;
+            if (e.iv("target")[pid] >= 0) hunting++;
+            var a = e.fv("orbit_act").get3(pid);
+            float best = float.MaxValue;
+            foreach (var p in was_hull.Values)
+                best = MathF.Min(best, MathUtil.dist2d(a.x, a.z, p.x, p.z));
+            ends.Add(best);
+            near_edge = MathF.Min(near_edge, MathF.Min(MathF.Min(a.x, a.z),
+                                                       MathF.Min(size_x - a.x, size_z - a.z)));
+        }
+        ends.Sort();
+        Console.WriteLine($"{name,-9} 16 rounds: {dead}/6 hulls dead, {flying} in the air"
+                          + $" ({hunting} on a hull), {edge} lost at the edge");
+        Console.WriteLine($"          centres "
+                          + (ends.Count > 0
+                             ? $"{ends[0]:0}-{ends[^1]:0} m from where their hulls died"
+                               + $" (median {ends[ends.Count / 2]:0} m), closest to the edge "
+                               + $"{near_edge:0} m"
+                             : "none left"));
+    }
+
+    private static bool _still_round(ECS e, int pid) =>
+        e.is_alive(pid) && e.has(pid, "proj_kind");
+
+    /// <summary>Was this plan position against the wall: inside the map, but closer to one
+    /// of its edges than a loiter circle is wide.</summary>
+    /// <summary>Did the map take this round: was the last place it was alive at the
+    /// boundary?  Measured against the edge itself and not a generous band inside it - a
+    /// round that goes into the ground a hundred metres short of a hull that happens to
+    /// stand near the border died of its dive, not of the map.</summary>
+    private static bool _at_edge(World world, Vec3 p)
+    {
+        const float M = 5f;
+        return p.x <= M || p.z <= M
+            || p.x >= world.terrain.w * Terrain.TILE - M
+            || p.z >= world.terrain.d * Terrain.TILE - M;
+    }
+
+    private static int _nearest_alive(World world, List<int> hulls, int from)
+    {
+        var e = world.ecs;
+        var p = e.fv("pos").get3(from);
+        int best = -1;
+        float best_d = float.MaxValue;
+        foreach (int hull in hulls)
+        {
+            // a dead hull's id can already belong to the wreck it left: a unit is a unit
+            if (!e.is_alive(hull) || !e.has(hull, "etype")) continue;
+            var q = e.fv("pos").get3(hull);
+            float d = MathUtil.dist2d(p.x, p.z, q.x, q.z);
+            if (d >= best_d) continue;
+            best_d = d;
+            best = hull;
+        }
+        return best;
+    }
+
+    /// <summary>Point a sight at a hull (a puppet has no aperture of its own, so the
+    /// harness writes the same three angles the player's client sends).</summary>
+    private static void _aim(World world, int eid, int target)
+    {
+        if (target < 0) return;
+        var e = world.ecs;
+        var p = e.fv("pos").get3(target);
+        var eye = Weapons.aim_of(world, eid).Item1;
+        float dy = p.y + Defs.UNIT_DEFS[e.uv("etype")[target]].height * 0.5f - eye.y;
+        float dx = p.x - eye.x, dz = p.z - eye.z;
+        e.fv("sight_yaw")[eid] = MathF.Atan2(dz, dx);
+        e.fv("sight_pitch")[eid] = MathF.Atan2(dy, MathF.Sqrt(dx * dx + dz * dz));
     }
 
     /// <summary>The two ways a pilot lets one go: with the ring on a hull, and with

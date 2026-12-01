@@ -64,7 +64,8 @@
 | [systems/rwr.md](systems/rwr.md) | 告警器：盘面、五层判据、推导、实测、实现、取舍 |
 | [systems/movement.md](systems/movement.md) | 机甲五定律、APC 自行车模型、爬坡、脱困 |
 | [systems/ai.md](systems/ai.md) | 机组、感知、数据链目标、接战、导弹防御、raider 规划、导航 |
-| [systems/sight.md](systems/sight.md) | 物理视线、车辆光学观察与数据链：地形、树冠、烟幕、激光判定球 |
+| [systems/sight.md](systems/sight.md) | 物理视线：地形、树冠、烟幕、激光判定球 |
+| [systems/datalink.md](systems/datalink.md) | 本方的表：接触、寿命、观察锥与雷达、巡飞弹的目标分配 |
 | [systems/audio.md](systems/audio.md) | 声音场、衰减、远场、总线、限幅、声部预算 |
 | [systems/net.md](systems/net.md) | 帧格式、行宽、数据链过滤、分层、时钟、拥塞、RTT、小地图 |
 
@@ -124,6 +125,7 @@
 | 机甲/APC 的运动与爬坡 | [systems/movement](systems/movement.md) |
 | 机组感知、接战、导航 | [systems/ai](systems/ai.md) |
 | 视线、树冠、烟幕遮挡 | [systems/sight](systems/sight.md) |
+| 数据链的表、接触寿命、巡飞弹的分配 | [systems/datalink](systems/datalink.md) |
 | 声音 | [systems/audio](systems/audio.md) |
 | 帧格式、分层、时钟、拥塞 | [systems/net](systems/net.md) |
 | HUD 尺寸、文案、配色、动效 | [hud/](hud/) |

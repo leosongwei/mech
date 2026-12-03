@@ -163,13 +163,10 @@ public sealed class Targets
         foreach (var slot in slots)
         {
             int eid = slot.eid;
-            // `alive` is not enough.  Entity ids are handed out LIFO, so the id a
-            // dead target leaves behind is taken by the very next entity that
-            // spawns - and for a hull going up that is its own blast (a burst
-            // entity, no `vel`, no `moves`).  Driving that one raised an exception
-            // once a tick in Python, and because the exception aborted the loop the
-            // slot was never dropped: the whole range world froze.  Ask the tag the
-            // drive code actually needs instead.
+            // `alive` is not enough: the slot holds an id, and what stands there is
+            // a hull only while it is one.  Ask the tag the drive code actually
+            // needs - a target that has died leaves a wreck behind, which is alive
+            // and has nothing to drive.
             if (eid >= 0 && e.is_alive(eid) && e.has(eid, "moves"))
             {
                 _drive(world, slot, eid, dt);

@@ -136,11 +136,10 @@ public static class Blasts
             return c != 0 ? c : x.CompareTo(y);
         });
 
-        // the table was built earlier in this tick: an id it holds can have been
-        // freed by a round landing since and handed out again (LIFO) to something
-        // else - a burst, a puff.  `ecs.destroyed` is what this tick reaped, so it
-        // is exactly the stale set, and a burst must not splash whatever now wears
-        // the id.
+        // the table was built earlier in this tick, and a hull it holds may have
+        // been reaped by a round landing since: `ecs.destroyed` is what this tick
+        // killed, so it is exactly the stale set, and a burst must not splash a
+        // hull that is already gone.
         int last = -1;
         for (int k = 0; k < m; k++)
         {

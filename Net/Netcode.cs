@@ -55,14 +55,18 @@ public static class Netcode
     // 80 B row for everything - a numpy column dump from before the archetype
     // storage, where an infantryman paid for a mech's arms, magazines and
     // sight, 56 of his 80 bytes empty.
+    // An entity id is 32 bits on the wire, exactly as wide as the store's own id
+    // (`Ecs/Ecs.cs`): ids are minted by a counter and never handed out twice inside a
+    // round, so a round that lives long enough is a round whose ids outgrow 65536.
+    public const int ID = 4;
     public const int ROWS = 5;                 // mech, vehicle, base, structure, soft
-    public const int ROW_MECH = 76;
-    public const int ROW_VEHICLE = 48;
-    public const int ROW_BASE = 30;
-    public const int ROW_STRUCT = 25;
-    public const int ROW_SOFT = 20;
+    public const int ROW_MECH = 80;
+    public const int ROW_VEHICLE = 52;
+    public const int ROW_BASE = 32;
+    public const int ROW_STRUCT = 27;
+    public const int ROW_SOFT = 22;
     public const int PROJ_STRIDE = 32;
-    public const int SMOKE_STRIDE = 32;
+    public const int SMOKE_STRIDE = 33;
     public const int CONTACT_STRIDE = 6;       // minimap point: x, z, faction, etype
     /// <summary>`etype`'s top bit on a minimap point: the side is remembering where this
     /// one was, not looking at it (`Systems/Datalink.cs`, `MEMORY`).</summary>
@@ -289,18 +293,16 @@ public static class Netcode
             s[off + 0] = (byte)(shot ? 1 : 2);          // 1 shot, 2 boom
             s[off + 1] = (byte)_num(ev.GetValueOrDefault("wid"));
             // `eid` for a shot (whose muzzle to flash), `proj` for a boom
-            _w16(s, off + 2, (int)_num(ev.GetValueOrDefault(shot ? "eid" : "proj")));
-            _wf(s, off + 4, _num(ev.GetValueOrDefault("x")));
-            _wf(s, off + 8, _num(ev.GetValueOrDefault("y")));
-            _wf(s, off + 12, _num(ev.GetValueOrDefault("z")));
-            _wf(s, off + 16, _num(ev.GetValueOrDefault("r")));
-            s[off + 20] = (byte)((_truthy(ev, "big") ? 1 : 0)
+            _w32(s, off + 2, (uint)(int)_num(ev.GetValueOrDefault(shot ? "eid" : "proj")));
+            _wf(s, off + 6, _num(ev.GetValueOrDefault("x")));
+            _wf(s, off + 10, _num(ev.GetValueOrDefault("y")));
+            _wf(s, off + 14, _num(ev.GetValueOrDefault("z")));
+            _wf(s, off + 18, _num(ev.GetValueOrDefault("r")));
+            s[off + 22] = (byte)((_truthy(ev, "big") ? 1 : 0)
                                  | (_truthy(ev, "blast") ? 2 : 0)
                                  | (_truthy(ev, "small") ? 4 : 0)
                                  | (((int)_num(ev.GetValueOrDefault("arm")) & 3) << 3));
-            s[off + 21] = 0;                    // pad, written - never heap bytes
-            s[off + 22] = 0;
-            s[off + 23] = 0;
+            s[off + 23] = 0;                    // pad, written - never heap bytes
             off += FX_STRIDE;
         }
         return buf;
@@ -377,6 +379,9 @@ public static class Netcode
         BinaryPrimitives.WriteUInt32LittleEndian(s[o..], v);
     private static void _wf(Span<byte> s, int o, float v) =>
         BinaryPrimitives.WriteSingleLittleEndian(s[o..], v);
+    /// <summary>An entity id on the wire, or the no-target sentinel: an id is a
+    /// 32-bit number and `-1` is how the store says "nothing" (`Defs`).</summary>
+    private static uint _tid(int eid) => eid < 0 ? uint.MaxValue : (uint)eid;
 
     // ------------------------------------------------------------------
     // interest: one frame per pilot, not one per tick
@@ -643,138 +648,136 @@ public static class Netcode
         var mag = e.iv("mag");
         var wpn = e.uv("weapon");
 
-        // --- mech, 74 B: the one class that is read all the way through -------
+        // --- mech, 80 B: the one class that is read all the way through -------
         foreach (int eid in ku[0])
         {
             var slot = e.slot(eid);
             if (!slot.ok) continue;
             var a = slot.a;
             int r = slot.row;
-            _w16(s, off + 0, eid);
-            s[off + 2] = _b(a, r, "etype");
-            s[off + 3] = _b(a, r, "faction");
-            s[off + 4] = owner_of(a, r);
-            s[off + 5] = flags_of(a, r, shared_unit(world, v.faction, a, r, eid));
-            int tgt = _i(a, r, "target");
-            _w16(s, off + 6, tgt < 0 ? 65535 : Math.Min(tgt, 65534));
-            _wf(s, off + 8, _f(a, r, "pos", 0));
-            _wf(s, off + 12, _f(a, r, "pos", 1));
-            _wf(s, off + 16, _f(a, r, "pos", 2));
-            _wf(s, off + 20, _f(a, r, "yaw"));
-            _wf(s, off + 24, _f(a, r, "pitch"));
-            _wf(s, off + 28, _f(a, r, "turret_yaw"));
-            _wf(s, off + 32, _f(a, r, "leg_yaw"));
+            _w32(s, off + 0, (uint)eid);
+            s[off + 4] = _b(a, r, "etype");
+            s[off + 5] = _b(a, r, "faction");
+            s[off + 6] = owner_of(a, r);
+            s[off + 7] = flags_of(a, r, shared_unit(world, v.faction, a, r, eid));
+            _w32(s, off + 8, _tid(_i(a, r, "target")));
+            _wf(s, off + 12, _f(a, r, "pos", 0));
+            _wf(s, off + 16, _f(a, r, "pos", 1));
+            _wf(s, off + 20, _f(a, r, "pos", 2));
+            _wf(s, off + 24, _f(a, r, "yaw"));
+            _wf(s, off + 28, _f(a, r, "pitch"));
+            _wf(s, off + 32, _f(a, r, "turret_yaw"));
+            _wf(s, off + 36, _f(a, r, "leg_yaw"));
             // the velocity the hull is *actually* moving at (`vel`, not
             // `vel_cmd`): a hull following a slope has a vy
-            _wf(s, off + 36, _f(a, r, "vel", 0));
-            _wf(s, off + 40, _f(a, r, "vel", 1));
-            _wf(s, off + 44, _f(a, r, "vel", 2));
-            _w16(s, off + 48, _u16(_f(a, r, "hp")));
-            _w16(s, off + 50, _u16(_f(a, r, "arm_hp", 0)));
-            _w16(s, off + 52, _u16(_f(a, r, "arm_hp", 1)));
+            _wf(s, off + 40, _f(a, r, "vel", 0));
+            _wf(s, off + 44, _f(a, r, "vel", 1));
+            _wf(s, off + 48, _f(a, r, "vel", 2));
+            _w16(s, off + 52, _u16(_f(a, r, "hp")));
+            _w16(s, off + 54, _u16(_f(a, r, "arm_hp", 0)));
+            _w16(s, off + 56, _u16(_f(a, r, "arm_hp", 1)));
             // the two-slot counters (`ammo` / `mag` are ints, `weapon` a byte,
             // two arms each) go through the views, which answer the default for
             // a hull that has no arms
-            _w16(s, off + 54, _u16(ammo.get(eid, 0)));
-            _w16(s, off + 56, _u16(ammo.get(eid, 1)));
-            _w16(s, off + 58, _u16(mag.get(eid, 0)));
-            _w16(s, off + 60, _u16(mag.get(eid, 1)));
-            _w16(s, off + 62, wpn.get(eid, 0));
-            _w16(s, off + 64, wpn.get(eid, 1));
+            _w16(s, off + 58, _u16(ammo.get(eid, 0)));
+            _w16(s, off + 60, _u16(ammo.get(eid, 1)));
+            _w16(s, off + 62, _u16(mag.get(eid, 0)));
+            _w16(s, off + 64, _u16(mag.get(eid, 1)));
+            _w16(s, off + 66, wpn.get(eid, 0));
+            _w16(s, off + 68, wpn.get(eid, 1));
             // where the crew is looking; `yaw` / `pitch` above are the laid gun
-            _wf(s, off + 66, _f(a, r, "sight_yaw"));
-            _wf(s, off + 70, _f(a, r, "sight_pitch"));
+            _wf(s, off + 70, _f(a, r, "sight_yaw"));
+            _wf(s, off + 74, _f(a, r, "sight_pitch"));
             // where the crew's *aperture* points, which for a mech crew is a
             // different bearing from the gun's head above (`Systems/AI/Watch.cs`).
             // A hull with no crew has no aperture: its eyes are its gun, so the
             // gun's line is written and no client has to ask which it is looking at
-            _w16(s, off + 74, _angle(a.has("gaze_yaw") ? _f(a, r, "gaze_yaw")
+            _w16(s, off + 78, _angle(a.has("gaze_yaw") ? _f(a, r, "gaze_yaw")
                                                       : _f(a, r, "sight_yaw")));
             off += ROW_MECH;
         }
 
-        // --- apc, 46 B: turret and velocity, no arms and no sight head -------
+        // --- apc, 52 B: turret and velocity, no arms and no sight head -------
         foreach (int eid in ku[1])
         {
             var slot = e.slot(eid);
             if (!slot.ok) continue;
             var a = slot.a;
             int r = slot.row;
-            _w16(s, off + 0, eid);
-            s[off + 2] = _b(a, r, "etype");
-            s[off + 3] = _b(a, r, "faction");
-            s[off + 4] = owner_of(a, r);
-            s[off + 5] = flags_of(a, r, shared_unit(world, v.faction, a, r, eid));
-            int tgt = _i(a, r, "target");
-            _w16(s, off + 6, tgt < 0 ? 65535 : Math.Min(tgt, 65534));
-            _wf(s, off + 8, _f(a, r, "pos", 0));
-            _wf(s, off + 12, _f(a, r, "pos", 1));
-            _wf(s, off + 16, _f(a, r, "pos", 2));
-            _wf(s, off + 20, _f(a, r, "yaw"));
-            _wf(s, off + 24, _f(a, r, "pitch"));
-            _wf(s, off + 28, _f(a, r, "turret_yaw"));
-            _wf(s, off + 32, _f(a, r, "vel", 0));
-            _wf(s, off + 36, _f(a, r, "vel", 1));
-            _wf(s, off + 40, _f(a, r, "vel", 2));
-            _w16(s, off + 44, _u16(_f(a, r, "hp")));
-            _w16(s, off + 46, _angle(a.has("gaze_yaw") ? _f(a, r, "gaze_yaw")
+            _w32(s, off + 0, (uint)eid);
+            s[off + 4] = _b(a, r, "etype");
+            s[off + 5] = _b(a, r, "faction");
+            s[off + 6] = owner_of(a, r);
+            s[off + 7] = flags_of(a, r, shared_unit(world, v.faction, a, r, eid));
+            _w32(s, off + 8, _tid(_i(a, r, "target")));
+            _wf(s, off + 12, _f(a, r, "pos", 0));
+            _wf(s, off + 16, _f(a, r, "pos", 1));
+            _wf(s, off + 20, _f(a, r, "pos", 2));
+            _wf(s, off + 24, _f(a, r, "yaw"));
+            _wf(s, off + 28, _f(a, r, "pitch"));
+            _wf(s, off + 32, _f(a, r, "turret_yaw"));
+            _wf(s, off + 36, _f(a, r, "vel", 0));
+            _wf(s, off + 40, _f(a, r, "vel", 1));
+            _wf(s, off + 44, _f(a, r, "vel", 2));
+            _w16(s, off + 48, _u16(_f(a, r, "hp")));
+            _w16(s, off + 50, _angle(a.has("gaze_yaw") ? _f(a, r, "gaze_yaw")
                                                        : _f(a, r, "turret_yaw")));
             off += ROW_VEHICLE;
         }
 
-        // --- command base, 30 B: a body, its gun, one hp pool ----------------
+        // --- command base, 32 B: a body, its gun, one hp pool ----------------
         foreach (int eid in ku[2])
         {
             var slot = e.slot(eid);
             if (!slot.ok) continue;
             var a = slot.a;
             int r = slot.row;
-            _w16(s, off + 0, eid);
-            s[off + 2] = _b(a, r, "etype");
-            s[off + 3] = _b(a, r, "faction");
-            _wf(s, off + 4, _f(a, r, "pos", 0));
-            _wf(s, off + 8, _f(a, r, "pos", 1));
-            _wf(s, off + 12, _f(a, r, "pos", 2));
-            _wf(s, off + 16, _f(a, r, "yaw"));
-            _wf(s, off + 20, _f(a, r, "pitch"));
-            _wf(s, off + 24, _f(a, r, "turret_yaw"));
-            _w16(s, off + 28, _u16(_f(a, r, "hp")));
+            _w32(s, off + 0, (uint)eid);
+            s[off + 4] = _b(a, r, "etype");
+            s[off + 5] = _b(a, r, "faction");
+            _wf(s, off + 6, _f(a, r, "pos", 0));
+            _wf(s, off + 10, _f(a, r, "pos", 1));
+            _wf(s, off + 14, _f(a, r, "pos", 2));
+            _wf(s, off + 18, _f(a, r, "yaw"));
+            _wf(s, off + 22, _f(a, r, "pitch"));
+            _wf(s, off + 26, _f(a, r, "turret_yaw"));
+            _w16(s, off + 30, _u16(_f(a, r, "hp")));
             off += ROW_BASE;
         }
 
-        // --- wreck / bunker, 25 B: a body, a heading, what it used to be -----
+        // --- wreck / bunker, 27 B: a body, a heading, what it used to be -----
         foreach (int eid in ku[3])
         {
             var slot = e.slot(eid);
             if (!slot.ok) continue;
             var a = slot.a;
             int r = slot.row;
-            _w16(s, off + 0, eid);
-            s[off + 2] = _b(a, r, "etype");
-            s[off + 3] = _b(a, r, "faction");
-            s[off + 4] = flags_of(a, r);        // bits 4-5: what the hulk was
-            _wf(s, off + 5, _f(a, r, "pos", 0));
-            _wf(s, off + 9, _f(a, r, "pos", 1));
-            _wf(s, off + 13, _f(a, r, "pos", 2));
-            _wf(s, off + 17, _f(a, r, "yaw"));
-            _wf(s, off + 21, _f(a, r, "leg_yaw"));   // a mech hulk keeps its feet
+            _w32(s, off + 0, (uint)eid);
+            s[off + 4] = _b(a, r, "etype");
+            s[off + 5] = _b(a, r, "faction");
+            s[off + 6] = flags_of(a, r);        // bits 4-5: what the hulk was
+            _wf(s, off + 7, _f(a, r, "pos", 0));
+            _wf(s, off + 11, _f(a, r, "pos", 1));
+            _wf(s, off + 15, _f(a, r, "pos", 2));
+            _wf(s, off + 19, _f(a, r, "yaw"));
+            _wf(s, off + 23, _f(a, r, "leg_yaw"));   // a mech hulk keeps its feet
             off += ROW_STRUCT;
         }
 
-        // --- infantry / civilian / corpse, 20 B: a point and a heading -------
+        // --- infantry / civilian / corpse, 22 B: a point and a heading -------
         foreach (int eid in ku[4])
         {
             var slot = e.slot(eid);
             if (!slot.ok) continue;
             var a = slot.a;
             int r = slot.row;
-            _w16(s, off + 0, eid);
-            s[off + 2] = _b(a, r, "etype");
-            s[off + 3] = _b(a, r, "faction");
-            _wf(s, off + 4, _f(a, r, "pos", 0));
-            _wf(s, off + 8, _f(a, r, "pos", 1));
-            _wf(s, off + 12, _f(a, r, "pos", 2));
-            _wf(s, off + 16, _f(a, r, "yaw"));
+            _w32(s, off + 0, (uint)eid);
+            s[off + 4] = _b(a, r, "etype");
+            s[off + 5] = _b(a, r, "faction");
+            _wf(s, off + 6, _f(a, r, "pos", 0));
+            _wf(s, off + 10, _f(a, r, "pos", 1));
+            _wf(s, off + 14, _f(a, r, "pos", 2));
+            _wf(s, off + 18, _f(a, r, "yaw"));
             off += ROW_SOFT;
         }
 
@@ -784,10 +787,10 @@ public static class Netcode
             if (!slot.ok) continue;
             var a = slot.a;
             int r = slot.row;
-            _w16(s, off + 0, eid);
-            s[off + 2] = _b(a, r, "proj_kind");
-            s[off + 3] = _b(a, r, "proj_wid");
-            s[off + 4] = _b(a, r, "faction");
+            _w32(s, off + 0, (uint)eid);
+            s[off + 4] = _b(a, r, "proj_kind");
+            s[off + 5] = _b(a, r, "proj_wid");
+            s[off + 6] = _b(a, r, "faction");
             int kind = _b(a, r, "proj_kind");
             // bit0 asks one question of every round with an airframe: is this one
             // ours, or has a receiver on our side placed it
@@ -795,9 +798,7 @@ public static class Netcode
             bool shared = own
                           || (kind != Defs.PROJ_BULLET
                               && Systems.Datalink.missile_known(world, v.faction, eid));
-            s[off + 5] = shared ? (byte)1 : (byte)0; // bit0: shared round observation
-            s[off + 6] = 0;
-            s[off + 7] = 0;
+            s[off + 7] = shared ? (byte)1 : (byte)0; // bit0: shared round observation
             _wf(s, off + 8, _f(a, r, "pos", 0));
             _wf(s, off + 12, _f(a, r, "pos", 1));
             _wf(s, off + 16, _f(a, r, "pos", 2));
@@ -813,10 +814,7 @@ public static class Netcode
             if (!slot.ok) continue;
             var a = slot.a;
             int r = slot.row;
-            _w16(s, off + 0, eid);
-            // bit0: still a canister on its way, i.e. not a deployed puff
-            s[off + 2] = (byte)(a.has("canister") ? 1 : 0);
-            s[off + 3] = 0;
+            _w32(s, off + 0, (uint)eid);
             _wf(s, off + 4, _f(a, r, "pos", 0));
             _wf(s, off + 8, _f(a, r, "pos", 1));
             _wf(s, off + 12, _f(a, r, "pos", 2));
@@ -824,6 +822,8 @@ public static class Netcode
             _wf(s, off + 20, _f(a, r, "smoke_r", 1));
             _wf(s, off + 24, _f(a, r, "smoke_r", 2));
             _wf(s, off + 28, _f(a, r, "smoke_t"));
+            // bit0: still a canister on its way, i.e. not a deployed puff
+            s[off + 32] = (byte)(a.has("canister") ? 1 : 0);
             off += SMOKE_STRIDE;
         }
         if (nc > 0) contacts!.CopyTo(s[off..]);

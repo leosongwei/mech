@@ -187,8 +187,9 @@ export function wreckSmoke(app, dt) {
     }
     app.wreckPuffs.set(e.id, t);
   }
-  // a wreck that has been freed leaves its timer behind; a battle recycles those
-  // ids, and the map is only swept once it has grown past the field's own size
+  // a wreck that has been freed leaves its timer behind, and a new round starts
+  // its ids over from the bottom; the map is only swept once it has grown past the
+  // field's own size
   if (app.wreckPuffs.size > 64) {
     for (const id of app.wreckPuffs.keys()) {
       if (!app.net.entities.has(id)) app.wreckPuffs.delete(id);

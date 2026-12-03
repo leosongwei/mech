@@ -301,9 +301,9 @@ public static class Paths
     {
         var e = world.ecs;
         // the plan was made for an entity that was following a route.  Both can be
-        // gone by the time the answer comes back: the hull (its id handed to a
-        // reinforcement), or the route (the mission gave it another one, or the slot
-        // was re-registered).  Splicing into either would bend a road nobody is on.
+        // gone by the time the answer comes back: the hull, or the route (the
+        // mission gave it another one, or the slot was re-registered).  Splicing
+        // into either would bend a road nobody is on.
         if (!e.is_alive(r.eid)) return;
         if (e.arch_of(r.eid) != r.arch) return;
         if (e.iv("nav_route")[r.eid] != r.route) return;

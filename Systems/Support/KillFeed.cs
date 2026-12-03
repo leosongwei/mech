@@ -10,8 +10,7 @@
 //
 // Everything printed here comes off that hull's `last_*` columns
 // (`Combat.HitAttributions.from_victim`): the round that delivered the killing
-// blow was destroyed a stage earlier, and its id can already belong to the burst
-// it left.  The client paints the words (`fx/dispatch.js` -> `game.killfeed`),
+// blow was destroyed a stage earlier, so the record is frozen on the hull it hit.  The client paints the words (`fx/dispatch.js` -> `game.killfeed`),
 // and it is the one that decides how a range is written.
 
 using Microsoft.Extensions.Logging;

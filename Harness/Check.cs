@@ -367,6 +367,9 @@ public static class Check
                           + $"serving={Mech.Server.Systems.AI.AiSupply.served} "
                           + $"completed={Mech.Server.Systems.AI.AiSupply.completed}");
         Console.WriteLine("census (etype: n): " + string.Join(", ", byType.Select(kv => $"{kv.Key}:{kv.Value}")));
-        Console.WriteLine($"entities={world.ecs._high - 0} alive archetypes={world.ecs.archetypes.Count}");
+        // `_high` is the id the store has minted up to (ids are never reused inside a
+        // round), so this is "how many entities has this round created", not "how many
+        // are on the field" - the census above is the latter
+        Console.WriteLine($"ids minted={world.ecs._high - 0} alive archetypes={world.ecs.archetypes.Count}");
     }
 }

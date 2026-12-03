@@ -9,11 +9,11 @@
 
 export const MAGIC_FX = 0x4d454346;    // "MECF": the round events, as 24 B rows
 export const MAGIC_PING = 0x4d454350;  // "MECP": the clock block alone, no rows at all
-export const FX_STRIDE = 24;           // kind, wid, id, x, y, z, r, flags (+3 pad)
+export const FX_STRIDE = 24;           // kind, wid, id, x, y, z, r, flags (+1 pad)
 export const CLOCK = 16;               // magic, tick, echo, tps, loss - both frames
 export const HEADER = 32;              // clock + eight u16 counts
 export const PROJ_STRIDE = 32;
-export const SMOKE_STRIDE = 32;
+export const SMOKE_STRIDE = 33;      // one byte of canister flag behind the floats
 export const CONTACT_STRIDE = 6;       // minimap point: x, z, faction, etype
 export const CONTACT_QUANT = 8;        // metres per unit of the u16
 
@@ -67,12 +67,12 @@ export function decodeFx(buf) {
   for (let k = 0; k < n; k++) {
     const kind = dv.getUint8(off);
     const wid = dv.getUint8(off + 1);
-    const id = dv.getUint16(off + 2, true);
-    const x = dv.getFloat32(off + 4, true);
-    const y = dv.getFloat32(off + 8, true);
-    const z = dv.getFloat32(off + 12, true);
-    const r = dv.getFloat32(off + 16, true);
-    const fl = dv.getUint8(off + 20);
+    const id = dv.getUint32(off + 2, true);
+    const x = dv.getFloat32(off + 6, true);
+    const y = dv.getFloat32(off + 10, true);
+    const z = dv.getFloat32(off + 14, true);
+    const r = dv.getFloat32(off + 18, true);
+    const fl = dv.getUint8(off + 22);
     evs[k] = kind === 1
       ? { t: 'fx', k: 'shot', x, y, z, wid, eid: id, arm: (fl >> 3) & 3 }
       : { t: 'fx', k: 'boom', x, y, z, wid, proj: id, r,

@@ -55,8 +55,8 @@ public static class Targeting
         var rounds = world.projectiles();
         // once a second, the picture in numbers: how many hulls of each side are actually
         // alive, how many rows each table holds, and how many of those rows have no hull
-        // behind them any more - a row is keyed by an id and the ECS hands that id out again
-        // (`Ecs._alloc`), so a leftover is what "targets everywhere" looks like from inside
+        // behind them any more - a leftover row is what "targets everywhere" looks like
+        // from inside
         if (log.IsEnabled(LogLevel.Debug) && world.tick % 30 == 0) _census(world, rounds);
         for (int f = 0; f < world.links.Length; f++)
         {

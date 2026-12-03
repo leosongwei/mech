@@ -101,7 +101,7 @@ public static class Components
         // killing blow itself, and it is what the kill feed is announced on.
         ecs.register("last_pid", Kind.I, 1, -1);
         // ...and what killed it, frozen at the hit rather than looked up at the
-        // death: the shooter may be a wreck by then, its id handed out again.
+        // death: the shooter may be a wreck by then.
         ecs.register("last_name", Kind.U16);            // the killer's name id, 0 = none
         ecs.register("last_fac", Kind.U8);              // the killer's side, 255 = unknown
         ecs.register("last_etype", Kind.U8);            // the killer's type, for a nameless one

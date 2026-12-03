@@ -481,6 +481,12 @@ public sealed class U16View : View
     }
 }
 
+/// <summary>The store: archetypes, ids and the id -> row tables.
+///
+/// An id is minted by a counter and never handed out twice, so a live id names one
+/// entity for as long as the store exists.  The store is therefore per round: a match
+/// ends by replacing it (`World.reset_match`), which starts the next round's ids at the
+/// bottom again.</summary>
 public sealed class ECS
 {
     public const int GROW = 256;        // first size of the id -> location tables
@@ -489,15 +495,14 @@ public sealed class ECS
     public readonly List<Archetype> archetypes = new();
     private readonly Dictionary<string, Archetype> _by_key = new();
     private readonly Dictionary<string, View> _views = new();
-    private readonly Stack<int> _free = new();
 
     public bool[] alive = Array.Empty<bool>();
     public int[] _arch = Array.Empty<int>();
     public int[] _row = Array.Empty<int>();
     public int _high;
     public int _gen;
-    /// <summary>Ids destroyed since the last `clear_destroyed` (the id a corpse
-    /// just left may be reused at once - this is how a system sees the list).</summary>
+    /// <summary>Ids destroyed since the last `clear_destroyed`: how a system that
+    /// spawns the replacement of a dead slot tells the death from a live entity.</summary>
     public readonly List<int> destroyed = new();
 
     private readonly List<Archetype> _match = new();   // query()'s per-call match set
@@ -601,13 +606,12 @@ public sealed class ECS
         }
         alive[eid] = false;
         _row[eid] = 0;
-        _free.Push(eid);
         destroyed.Add(eid);
     }
 
+    /// <summary>The next id: one past the last, never an id that has lived before.</summary>
     private int _alloc()
     {
-        if (_free.Count > 0) return _free.Pop();     // LIFO: the id a corpse just left
         int eid = _high;
         if (eid >= alive.Length) _grow(Math.Max(GROW, alive.Length * 2));
         _high = eid + 1;

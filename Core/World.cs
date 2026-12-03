@@ -783,24 +783,40 @@ public sealed class World
         }
     }
 
-    /// <summary>Wipe the battlefield and start a fresh round on the same map.</summary>
+    /// <summary>Wipe the battlefield and start a fresh round on the same map.
+    ///
+    /// The round gets an engine of its own: an id is minted by a counter and never
+    /// handed out twice (`Ecs/Ecs.cs`), so a store kept across rounds would climb for
+    /// as long as the process lives - and every table keyed by an id would have to
+    /// argue about ids of the last round naming hulls of this one.  A fresh store
+    /// answers both, at the price of clearing the handful of caches that outlive a
+    /// tick.</summary>
     public void reset_match()
     {
-        var e = ecs;
         _sph = null;
         _sph_tick = -1;
         threats = null;
         _threat_tick = -1;
-        foreach (var eid in e.query()) e.destroy(eid);
+        suppress = null;
+        ecs = new ECS();
+        Components.register(ecs);
+        // what each side knew about the last round's hulls (`Core/Link.cs`), and this
+        // tick's picture of who is out there (`Systems/Sight/Scan.cs`): both are keyed
+        // by ids that no longer exist
+        foreach (var side in links) side.rows.Clear();
+        scan_fac = Array.Empty<sbyte>();
+        scan_etype = Array.Empty<byte>();
+        scan_lock = Array.Empty<byte>();
+        scan_tick = -1;
         events.Clear();
         winner = -1;
         end_timer = 0f;
-        // the detour clocks are keyed by entity id, and this round's ids are about
-        // to start again from the bottom: nothing from the last round survives
-        // (`Systems/AI/Nav/Paths.cs`)
+        // the detour clocks are keyed by entity id as well, and no id of the last round
+        // survives into this one (`Systems/AI/Nav/Paths.cs`)
         Systems.AI.Paths.reset();
         mode_mod.setup(this);
         register_routes();
+        grid.build(ecs, "moves", "combat", "unit");
         foreach (var pl in players.Values)
         {
             pl.mech = -1;

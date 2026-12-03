@@ -20,10 +20,13 @@ namespace Mech.Server.Systems;
 
 public static class KillFeed
 {
-    // a kill line is a per-kill event, so it is DEBUG (`MECH_LOG_LEVEL=DEBUG`):
-    // it is the one record of what the composed line says and where the shot was
-    // measured from, which a feed hunt reads instead of the browser
-    private static readonly ILogger log = MechLog.get("mech.feed");
+    // every kill on the feed is one line in the server's log, at `INFO`: it is the
+    // one record of what the sentence says and where the shot was measured from,
+    // and a puzzle about a feed is read out of it instead of the browser.  Resolved
+    // lazily, like the server's own (`Net/Server.cs`): the host installs the factory
+    // after the world exists, and a field captured at class load could outlive that.
+    private static ILogger? _log;
+    private static ILogger log => _log ??= MechLog.get("mech.feed");
 
     /// <summary>Announce a kill on the wire: who killed whom, with what, at what range.
     ///
@@ -64,9 +67,6 @@ public static class KillFeed
         // whole metres: the client writes them as m or km, and a kill line is read
         // at a glance, not measured
         int range = kill.range >= 0f ? (int)MathF.Round(kill.range) : -1;
-        if (log.IsEnabled(LogLevel.Debug))
-            log.LogDebug("killfeed: {killer} killed {victim} with {w} from {range} m",
-                         killer, victim, wd?.name ?? "?", range);
         world.emit("killfeed", ("killer", killer), ("kfac", kfac), ("victim", victim),
                    ("vfac", faction), ("w", wd?.name ?? ""), ("dist", range));
     }
@@ -78,6 +78,39 @@ public static class KillFeed
         if (name.Length > 0) return bot ? name + "[bot]" : name;
         return Defs.UNIT_DEFS.TryGetValue(etype, out var d) ? d.name : "?";
     }
+
+    /// <summary>The same kill as one sentence a person reads in a terminal:
+    /// `<killer> killed <victim> with <weapon> from <range> away`, exactly the line
+    /// the HUD paints (`frontend/src/app/game.js::killfeed` - the weapon small, the
+    /// range in kilometres), so a reader outside the browser and a pilot inside it
+    /// read the same words about the same freeze.
+    ///
+    /// The record carries plain names because `is_player` already says which end was
+    /// a pilot; the sentence has no room for a flag, so a crew's pilot name gets the
+    /// HUD's `[bot]` back and a hull with no name stays its type.</summary>
+    public static string line(KillRecord rec)
+    {
+        string s = _label(rec.killer, rec.killer_is_player, rec.killer_etype)
+                   + " killed "
+                   + _label(rec.victim, rec.victim_is_player, rec.victim_etype);
+        if (rec.weapon.Length > 0) s += " with " + rec.weapon.ToLowerInvariant();
+        // no muzzle to measure from (a debug knob's raw damage, a burst nobody fired):
+        // the sentence keeps its clauses up to the weapon and stops there
+        if (rec.distance >= 0f) s += " from " + _km(rec.distance) + " away";
+        return s;
+    }
+
+    private static string _label(string name, bool is_player, int etype)
+    {
+        if (is_player || name.Length == 0) return name;
+        bool nameless = !Defs.UNIT_DEFS.TryGetValue(etype, out var d) || d.name == name;
+        return nameless ? name : name + "[bot]";
+    }
+
+    /// <summary>Metres as a kill line prints them: kilometres, two decimals inside one
+    /// so a close shot never reads `0.0 km`, one beyond.  The client's `kmText`.</summary>
+    private static string _km(float m) =>
+        m < 1000f ? $"{m / 1000f:0.00} km" : $"{m / 1000f:0.0} km";
 
     /// <summary>One kill as it happened, for a reader outside the HUD: the plain
     /// names (no `[bot]` - `is_player` says which end was a pilot), the two unit
@@ -97,18 +130,21 @@ public static class KillFeed
     /// kill costs one null check.</summary>
     public static Action<KillRecord>? on_kill;
 
-    /// <summary>Hand one kill to the stream.
+    /// <summary>Hand one kill to the stream, and write its line to the server's own
+    /// terminal.
     ///
     /// The set is the message stack's own, because a reader outside the game is
     /// looking at the same war: **a pilot on one end of it**, and **a machine on
     /// the other**.  Infantry stay off it - a battle kills them by the dozen and
     /// they would bury the machines, which is why `killed.unit_type` is never
     /// `rifleman`, `at_rifleman` or `civilian`.  A crew finishing a crew is off it
-    /// too: most of a 16 km war and none of anybody's business.</summary>
+    /// too: most of a 16 km war and none of anybody's business.
+    ///
+    /// The log line is `INFO` and does not depend on a stream subscriber: a server
+    /// left running shows its kills in `tail -f`, one line each, in the words the
+    /// HUD paints (`line`).</summary>
     public static void publish(World world, int eid)
     {
-        var h = on_kill;
-        if (h is null) return;
         var e = world.ecs;
         if (e.has(eid, "person")) return;               // a man is not a kill, here either
         bool victim_is_player = e.iv("owner")[eid] >= 0;
@@ -119,14 +155,16 @@ public static class KillFeed
         if (kfac == e.uv("faction")[eid]) return;
         int wid = kill.wid;
         var wd = wid >= 0 && wid < Defs.WEAPONS.Length ? Defs.WEAPONS[wid] : null;
-        h(new KillRecord(victim: _named(world, e.uv16("name_id")[eid], e.uv("etype")[eid],
-                                       bot: false),
-                         victim_etype: e.uv("etype")[eid],
-                         victim_is_player: victim_is_player,
-                         killer: _named(world, kname, ketype, bot: false),
-                         killer_etype: ketype,
-                         killer_is_player: kill.pid >= 0,
-                         weapon: wd?.name ?? "",
-                         distance: kill.range));
+        var rec = new KillRecord(
+            victim: _named(world, e.uv16("name_id")[eid], e.uv("etype")[eid], bot: false),
+            victim_etype: e.uv("etype")[eid],
+            victim_is_player: victim_is_player,
+            killer: _named(world, kname, ketype, bot: false),
+            killer_etype: ketype,
+            killer_is_player: kill.pid >= 0,
+            weapon: wd?.name ?? "",
+            distance: kill.range);
+        log.LogInformation("{line}", line(rec));
+        on_kill?.Invoke(rec);
     }
 }

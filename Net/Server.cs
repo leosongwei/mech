@@ -263,6 +263,8 @@ public static class Server
     // how long `GET /events/kills` stays quiet before it says it is alive: a kill
     // is minutes apart on a quiet field, and a proxy drops an idle connection
     public const int HEARTBEAT_S = 15;
+    // how often the loop writes its throughput and census line (`perf_stats`)
+    public const int PERF_S = 60;
     // the tick rate the loop actually achieves, averaged over the last second:
     // what the HUD's `TPS` reads.  `TPS_X100` is the wire's form (3000 = 30.00)
     public static float TPS = 30f;
@@ -401,7 +403,8 @@ public static class Server
 
         // every kill, for a reader with no browser in it.  The simulation hands the
         // record over through one hook (`KillFeed.publish`), which is the only place
-        // this file touches the kill path
+        // this file touches the kill path; the same record is already a line in this
+        // terminal, written where it is composed (`KillFeed.line`)
         Systems.KillFeed.on_kill = KillStream.publish;
         app.MapGet("/events/kills", (RequestDelegate)kill_stream_endpoint);
     }
@@ -491,6 +494,7 @@ public static class Server
 
     private static double _tps_t;
     private static int _tps_n;
+    private static double _perf_t;
 
     public static async Task game_loop(CancellationToken ct)
     {
@@ -511,6 +515,7 @@ public static class Server
                     // where the last pilot left it when the next one arrives.
                     await Task.Delay(IDLE_SLEEP_MS, ct);
                     next_t = sw.Elapsed.TotalSeconds;
+                    _perf_t = next_t;
                     continue;
                 }
                 try
@@ -538,6 +543,13 @@ public static class Server
                     _tps_t = now;
                     _tps_n = 0;
                 }
+                // once a minute, the rate the loop actually keeps plus what is alive
+                // in the world it keeps it for: the one line a long run is read on
+                if (now - _perf_t >= PERF_S)
+                {
+                    _perf_t = now;
+                    lock (_wlock) perf_stats();
+                }
                 next_t += TICK_DT;
                 double delay = next_t - sw.Elapsed.TotalSeconds;
                 if (delay < 0)
@@ -552,6 +564,36 @@ public static class Server
         {
             // shutting down
         }
+    }
+
+    /// <summary>One line a minute: the tick rate the loop is keeping and the census
+    /// of what it is keeping it for.
+    ///
+    /// The four counts are the things a battle is made of - the two armoured hulls,
+    /// the infantry that fills the lanes, and the loitering rounds in the air - read
+    /// off the components they already carry: `world.units()` is every hull that is
+    /// still a unit (a wreck drops the tag, so the dead are not counted), and
+    /// `drone` is the tag only a loitering munition carries.  Called with the tick
+    /// lock held, between ticks.</summary>
+    private static void perf_stats()
+    {
+        int mech = 0, apc = 0, rifleman = 0;
+        var e = world.ecs;
+        var etype = e.uv("etype");
+        foreach (var eid in world.units())
+        {
+            switch (etype[eid])
+            {
+                case Defs.ETYPE_MECH: mech += 1; break;
+                case Defs.ETYPE_APC: apc += 1; break;
+                case Defs.ETYPE_INF_RIFLE: rifleman += 1; break;
+            }
+        }
+        int loiter = e.count("drone");
+        log.LogInformation(
+            "Perf stats: TPS: {tps:0.00} Unit count: Mech: {mech}, APC: {apc}, " +
+            "Rifleman: {rifleman}, Loitering munition: {loiter}",
+            TPS, mech, apc, rifleman, loiter);
     }
 
     // ------------------------------------------------------------------

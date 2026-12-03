@@ -141,7 +141,8 @@ mkdir -p /tmp/tmux-$(id -u) && chmod 700 /tmp/tmux-$(id -u)
 `MECH_LOG_LEVEL` 设定日志详细程度（默认 `INFO`，按需 `DEBUG`）。
 `MECH_DEBUG` 是另一回事：它是开发消息及设置菜单 DEBUG 区块的 websocket
 门控（`dev.sh` 始终设置它）。按每发弹体、每次命中、每次锁定或每 tick
-触发的日志行属于 DEBUG；INFO 留给每会话一次的事件。
+触发的日志行属于 DEBUG；INFO 是人读的两行：每条进入击杀流的击杀写一行（句式与
+HUD 相同，`KillFeed.line`），每 60 s 写一行 `Perf stats: TPS: … Unit count: …`。
 
 ### 浏览器内
 
@@ -171,7 +172,7 @@ Systems/    每系统一个文件，`run(world, dt)`
   AI/Tasks/{Tags,AiTaskQueue,AiTaskExecute,AiTaskFront,AiTaskRaid}
   AI/Supply/{AiSupplyPolicy,AiSupply}  AI/Nav/{NavMesh,NavWalk,NavRegion,NavQuery,Paths,AiPlan,AiNavigate}
   AI/Behaviors/{AiObserve,AiMove,AiLane,AiFire,AiDisperse,AiManeuver}
-  Support/KillFeed.cs          # 玩家读到的一行——谁以何种武器从多远击杀了谁
+  Support/KillFeed.cs          # 击杀的一行——谁以何种武器从多远击杀了谁（HUD 与终端同句）
 Modes/      Mode.cs  Modes.cs  Battle/（Waves）  Range/
 Harness/    Check BeamCheck AirframeCheck InterceptCheck FcsCheck NetCheck Tiers StuckCheck
             DriveCheck TerrainCheck NavCheck DroneCheck GazeCheck DatalinkCheck SupplyCheck

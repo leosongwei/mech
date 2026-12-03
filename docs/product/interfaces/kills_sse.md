@@ -3,11 +3,11 @@
 > **读者**：外部集成
 > **一句话**：屏幕外的一条 Server-Sent Events 流，每条"有玩家参与的击杀"一帧 JSON
 > ——字段、口径、心跳与可靠性，都在这一页。
-> **数值出处**：`Systems/Support/KillFeed.cs`（`publish` / `KillRecord`）、
+> **数值出处**：`Systems/Support/KillFeed.cs`（`publish` / `KillRecord` / `line`）、
 > `Net/KillStream.cs`（`QUEUE`）、`Net/Server.cs`（`kill_stream_endpoint` /
 > `HEARTBEAT_S` / `PAUSE_WHEN_EMPTY`）、`Core/Defs.cs`（`unit_key` /
 > `WEAPONS[*].name` / `WIRE_JSON`）
-> **核对**：1.39.0 / 2026-11-20
+> **核对**：1.49.1 / 2026-12-03
 
 屏幕右上那一行字长什么样、什么颜色、活多久，归
 [../hud/messages.md](../hud/messages.md)；本页只写这条流的**外部契约**。两边的数据
@@ -126,10 +126,13 @@ AI 的击杀，所以**不出现在流里**（赏金照旧归玩家，那是 HUD
   `-1` 就当"这条没有距离"，不要当 0 米。
 * 界面把同一个数写成千米（`0.81 km`），流里给的是**米**，怎么显示由读者决定。
 
-### 4.4 同一份数据的两种读者
+### 4.4 同一份数据的三位读者
 
 两端是同一批击杀、同一份归属、同一个距离；差别只在渲染——界面那一行带阵营颜色、
-底板、`[bot]` 后缀和千米，这条流给纯数据、裸名字和米。
+底板、`[bot]` 后缀和千米，这条流给纯数据、裸名字和米。服务器自己的终端是第三位读者：
+每条击杀同时以 `INFO` 写一行 `mech.feed: <击杀者> killed <被击杀者> with <武器> from <千米> away`，
+句式与界面那行一致（`KillFeed.line`），所以终端里读到的与屏幕上读到的是同一句话。
+那一行不属于本页的契约，它的读者是看日志的人。
 
 ## 5. 心跳与空服暂停
 

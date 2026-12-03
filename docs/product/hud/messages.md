@@ -7,7 +7,7 @@
 > `MONEY_POP_S`）、`hud/layout.js`、`hud/messages.js`、`hud/overlays.js`、
 > `hud/status.js`、`app/game.js`、`fx/dispatch.js`、`app/systems/feedback.js`；
 > 播报口径在 `Systems/Support/KillFeed.cs`
-> **核对**：1.39.0 / 2026-11-20
+> **核对**：1.49.1 / 2026-12-03
 
 ## 1. 消息栈在右上角，新的一条在最上面
 
@@ -49,7 +49,7 @@
 ## 4. 击杀行：三段式
 
 ```
-jack killed APC with 30mm autocannon from 0.81 km away
+leo killed APC[bot] with 30mm autocannon from 0.81 km away
 Char Aznable[bot] killed jack with SACLOS ATGM from 2.6 km away
 ```
 
@@ -63,8 +63,10 @@ Char Aznable[bot] killed jack with SACLOS ATGM from 2.6 km away
   显示为千米：1 km 以内两位小数（`0.81 km`），以外一位（`2.6 km`）。没有发射点可量的
   伤害（调试旋钮直接扣血、无人引爆的爆炸）**不写这一段**，行尾停在武器名上。
 * **赏金不在这行上**（见第 6 节），消息区只写字。
-* 名字：玩家用大厅呼号；AI 机甲从名字池取一个驾驶员名，带 **`[bot]`** 后缀；没有名字
-  的单位用类型名——`APC`、`COMMAND BASE`、`RIFLEMAN`。
+* 名字：玩家用大厅呼号；AI 机甲从名字池取一个驾驶员名；没有名字的单位用类型名
+  ——`APC`、`RIFLEMAN`。**`[bot]` 标的是"这一端由 AI 乘员驾驶"**，所以带名字的
+  （`Char Aznable[bot]`）与只有类型名的（`APC[bot]`）都带它；玩家不带，没人驾驶的
+  指挥部（`COMMAND BASE`）也不带。
 
 ## 5. 谁会被播报
 

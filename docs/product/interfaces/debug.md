@@ -7,7 +7,7 @@
 > **数值出处**：`Net/Server.cs` 的 `handle` / `DEBUG` / `PAUSE_WHEN_EMPTY`、
 > `Core/Defs.cs` 的 `ETYPE_*` / `WID_*` / `MOD_*`、`Core/World.cs` 的
 > `reset_match`、`Modes/Mode.cs` 的 `console_spawn_extra`
-> **核对**：1.39.0 / 2026-11-20
+> **核对**：1.49.1 / 2026-12-03
 
 ## 1. 两个开关，两件事
 
@@ -16,7 +16,7 @@
 | 开关 | 管什么 | 默认 | 谁设 |
 | --- | --- | --- | --- |
 | `MECH_DEBUG=1` | 七条 `debug_*` 消息是否被接受；设置菜单里的 `DEBUG` 区块是否出现 | 关（`./dev.sh` 起的服务器**是开的**） | 启动服务器的环境变量 |
-| `MECH_LOG_LEVEL` | 写进日志文件的等级：`INFO`（默认）只要罕见事件，`DEBUG` 连每发弹的起爆、每次脱锁、每次击落都写 | `INFO` | 启动服务器的环境变量 |
+| `MECH_LOG_LEVEL` | 写进日志文件的等级：`INFO`（默认）写击杀行与每分钟一行的 `Perf stats`，`DEBUG` 连每发弹的起爆、每次脱锁、每次击落都写 | `INFO` | 启动服务器的环境变量 |
 
 所以：
 

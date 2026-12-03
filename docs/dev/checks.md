@@ -4,7 +4,7 @@
 > **一句话**：服务端怎么建、单元测试证什么、各项 `--check` 分别量什么、在靶场上怎么量一个
 > 机制——一页可操作的手册，读数都标着版本与命令。
 > **代码**：`Program.cs`、`Harness/`、`tests/`、`run_tests.sh`、`dev.sh`、`dotnet.sh`
-> **核对**：1.46.0 / 2026-11-28
+> **核对**：1.49.1 / 2026-12-03
 
 ## 1. 构建与重启
 
@@ -335,9 +335,21 @@ MECH_LOG_LEVEL=DEBUG MECH_SEED=7 ./dotnet.sh run -- --check drone | grep "after 
 ```
 
 `mech.prox`（引信在哪儿起爆、飞过的腿、最近接近）、`mech.smoke`（导引头丢锁 / 重新锁上）、
-`mech.intercept`（导弹被打下来）、击杀行，全是 `DEBUG`：它们在一场战斗里每分钟来几百条，
-一次 20 分钟的脚本跑曾写过 693 行 / 148 KB，其中 95 % 是引信那一行。`INFO` 留给一局一次的事。
+`mech.intercept`（导弹被打下来）全是 `DEBUG`：它们在一场战斗里每分钟来几百条，
+一次 20 分钟的脚本跑曾写过 693 行 / 148 KB，其中 95 % 是引信那一行。
 Microsoft 自己的日志全被过滤掉，文件保持可读。
+
+`INFO` 是默认级别下**一直写着**的两类行，各自一种：
+
+| 行 | 什么时候 | 举例 |
+| --- | --- | --- |
+| `mech.feed: <击杀者> killed <被击杀者> with <武器> from <千米> away` | 每次进入 `GET /events/kills` 的击杀（至少一端是玩家），一条一行，**不需要有订阅者** | `mech.feed: Char Aznable[bot] killed jack with saclos from 2.6 km away` |
+| `mech.main: Perf stats: TPS: <n> Unit count: Mech: …, APC: …, Rifleman: …, Loitering munition: …` | 每 60 s 一次（`Server.PERF_S`），世界在跑的时候 | `Perf stats: TPS: 30.00 Unit count: Mech: 12, APC: 6, Rifleman: 24, Loitering munition: 0` |
+
+击杀行的句式与 HUD 那行完全一致（`KillFeed.line`，武器的表名转小写、距离写成千米），
+所以终端与屏幕读到的是同一句话；`[bot]` 说明那一端是 AI 乘员。四类计数取自
+`world.units()` 与 `drone` 标签，残骸与尸体不算在内。空服务器是暂停的服务器，
+那一刻既不写击杀行、也不写 `Perf stats`。
 
 ## 6. 沙箱与常设陷阱
 

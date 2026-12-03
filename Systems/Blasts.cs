@@ -147,9 +147,9 @@ public static class Blasts
         });
 
         // the table was built earlier in this tick, and a hull it holds may have
-        // been reaped by a round landing since: `ecs.destroyed` is what this tick
-        // killed, so it is exactly the stale set, and a burst must not splash a
-        // hull that is already gone.
+        // been judged dead by a round landing since: `is_marked` is exactly that set
+        // (the row is still there - `commit` reaps it at the end of the tick), and a
+        // burst must not splash a hull that is already gone.
         int last = -1;
         for (int k = 0; k < m; k++)
         {
@@ -157,7 +157,7 @@ public static class Blasts
             int uid = h_id[h];
             if (uid == last) continue;               // already settled this hull
             last = uid;
-            if (e.destroyed.Contains(uid)) continue;
+            if (e.is_marked(uid)) continue;
             float d = MathF.Max(h_d[h], 0f);
             Combat.splash(world, uid, sph.modules[h_row[h]], wd, d, attrs,
                           $"blast {d:F1} m");

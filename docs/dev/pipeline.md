@@ -17,7 +17,6 @@
 public void update(float dt) {
     time += dt; tick += 1;
     this.dt = dt;                 // 本 tick 中途建的表按它积分
-    ecs.destroyed.Clear();        // 重建死槽的系统看不到上一 tick 的死亡
     grid.build(ecs, "moves", "combat", "unit");   // 谁在附近：重建在任何查询之前
     foreach (var system in systems) system(this, dt);
     ecs.commit();                 // 本 tick 的创建与删除在此落地：唯一搬行的地方

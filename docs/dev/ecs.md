@@ -188,9 +188,10 @@ if (d.tags.Contains("moves") && !comps.Contains("vel_cmd")) throw ... "a mover m
   `ecs = new ECS()` 并重新 `Components.register`，于是下一局的 id 从 0 重新开始（
   `Core/World.cs`）。一并清掉的是所有按 id 键、跨 tick 活着的表：`world.links` 的行、
   `world.scan_*`、`world.suppress`、`Systems/AI/Nav/Paths.reset()`。
-* `destroyed` 是给系统看的一 tick 内的名单：`mark_deleted` 追加，`World.update` 开头
-  `destroyed.Clear()`，所以系统重建某个死槽的替代品时不会读到上一 tick 的判死。
-  `Blasts._burst` 是它唯一的读者（剔除本 tick 已判死、但仍留在球表里的壳体）。
+* 判死的集合就是 `should_be_deleted` 那一列本身，没有第二张名单要跟它对齐；`commit` 按
+  archetype 扫这一列（每行一次字节读），把置位的行为 `swap_remove` 掉。想知道某个实体是否
+  "本 tick 已判死、行还在"，读 `ecs.is_marked(eid)`——`Blasts._burst` 用它剔除"被本 tick 早些
+  时候落下的弹判死、但仍留在球表里"的壳体。
 * `ecs.stamps(size)` + `ecs.stamp_gen()` 是给需要"本 tick 访问过"集合的系统用的暂存区。
 * 线上的 id 也是 32 位（[net.md](../product/systems/net.md) §1.3）：一局之内不回收，一局里
   出生的实体越多 id 越长，重开一局才归零。

@@ -1,6 +1,10 @@
 # ECS 生命周期后移：创建走命令，销毁走标记
 
 > **状态**：已执行（1.49.4）
+> **落地后的两轮收紧**：（1）删除不用 id 名单，`should_be_deleted` 那一列本身就是队列，`commit`
+> 按 archetype 扫这一列；`ECS.destroyed` 一并退休，读者改用 `ecs.is_marked(eid)`。（2）创建路径
+> 每次 spawn 的分配从 2.8 KB 降到约 260 B：键改为"一个数组、就地排序去重"，archetype 字典以
+> 名数组为键（`ArrayKey` 结构比较），命令条目改 struct。
 > **落地时的偏离**：`ECS` 的两扇建场门是 `ECS.create_now` / `ECS.delete_now`（`create` /
 > `mark_deleted` 加一次 `commit`），而不是让每个建场块自己调 `commit`；`Harness/Check.cs`
 > 因此多了 `Unit` / `Round` / `Pilot` 三个"建完就地提交"的包装，107 处 `spawn_*` 改走它们。

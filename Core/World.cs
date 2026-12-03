@@ -793,9 +793,6 @@ public sealed class World
         time += dt;
         tick += 1;
         this.dt = dt;                // a table built mid-tick integrates with it
-        // per-tick scratch: a system that spawns the replacement of a dead slot
-        // must not see last tick's deaths
-        ecs.destroyed.Clear();
         //
         // refile every hull under the cell it stands in before anyone queries:
         // the build is one counting sort, the systems below ask "who is near me"

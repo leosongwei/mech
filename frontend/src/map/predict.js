@@ -1,10 +1,13 @@
 // The client's ballistic prediction: where a round fired along the cross
-// really lands, and what the centre cross is ranging against.  Both solve
-// against the round's rule (`solid.js`) so the reticle agrees with the
-// simulation - a building is a column, a trunk is a cylinder, the ground is the
-// field of `field.js`.
+// really lands, and what the centre cross is ranging against.  The round solves
+// against its own rule (`solid.js`, the server's `ground_hit`) so the reticle
+// agrees with the simulation - a building is a column, a trunk is a cylinder,
+// the ground is the field of `field.js`; the reading under the cross solves
+// against the eye's rule (`sight.js`, `Terrain.sight_at`), the line the pilot
+// sees along.
 
 import { obstacleAt, trunkHit } from './solid.js';
+import { sightAt } from './sight.js';
 import { rocketStep } from '../core/fcs.js';
 
 // Ballistic prediction for direct fire weapons (bullets + unguided rockets).
@@ -133,6 +136,11 @@ const MARCH = 8;
 // This is the number under the cross, and it is the client's own reading: the
 // gun is zeroed to the pilot's dial (`fcs.js`), so the round lands at the dial's
 // range along this line whatever the ray found.
+//
+// The obstacle column is `sightAt` - the ground plus the roof of a building tile
+// (`sight.js`, mirroring `Terrain.sight_at`) - so a ray that passes *above* a
+// town goes over it: the reading is the thing on that line, and with the cross in
+// the sky there is nothing on it.
 export function sightPoint(map, ox, oy, oz, dir, maxDist, units, ignoreId, faction) {
   let best = maxDist;
   let point = null;
@@ -160,7 +168,7 @@ export function sightPoint(map, ox, oy, oz, dir, maxDist, units, ignoreId, facti
     // step instead of sampled
     const th = trunkHit(map, ox + dir[0] * t0, oy + dir[1] * t0, oz + dir[2] * t0, x, y, z);
     const trunkT = th === null ? null : t0 + th * (t1 - t0);
-    if (y > map.heightAt(x, z) && !map.blocked(x, z)) {
+    if (y > sightAt(map, x, z)) {
       if (trunkT !== null) return at(trunkT);
       continue;
     }
@@ -168,7 +176,7 @@ export function sightPoint(map, ox, oy, oz, dir, maxDist, units, ignoreId, facti
     for (let i = 0; i < 6; i++) {
       const m = 0.5 * (a + b);
       const mx = ox + dir[0] * m, my = oy + dir[1] * m, mz = oz + dir[2] * m;
-      if (my > map.heightAt(mx, mz) && !map.blocked(mx, mz)) a = m; else b = m;
+      if (my > sightAt(map, mx, mz)) a = m; else b = m;
     }
     const t = 0.5 * (a + b);
     return at(trunkT !== null && trunkT < t ? trunkT : t);

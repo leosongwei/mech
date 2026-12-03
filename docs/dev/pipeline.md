@@ -20,6 +20,7 @@ public void update(float dt) {
     ecs.destroyed.Clear();        // 重建死槽的系统看不到上一 tick 的死亡
     grid.build(ecs, "moves", "combat", "unit");   // 谁在附近：重建在任何查询之前
     foreach (var system in systems) system(this, dt);
+    ecs.commit();                 // 本 tick 的创建与删除在此落地：唯一搬行的地方
     if (winner >= 0) { end_timer -= dt; if (end_timer <= 0f) reset_match(); }
 }
 ```
@@ -178,15 +179,26 @@ Impact.run
   （销毁、残骸、爆、击杀线、赏金、复活计划、胜负）。在它之前，hp=0 的壳子仍然在记录里。
 * `Economy.run` / `Debris.run` 收尾：收入与复活等待、残骸与尸体的倒计时。
 
-放在这里的两条推论：`hp` 是"本系统自己那一段的 hp"（早读晚读不一样）；没有任何系统在遍历自己的
-列表时销毁实体。
+放在这里的两条推论：`hp` 是"本系统自己那一段的 hp"（早读晚读不一样）；tick 内没有行搬动，
+销毁只是 `mark_deleted` 置位，实体在 `commit` 之前仍然被遍历到、仍然被结算。
 
 ## 8. 模式的 post-systems（battle 的 `waves`）
 
 `mode_mod.post_systems()`。battle 只有 `Waves.run`，它数壳子占点、发增援——所以它必须在
 `mortality` 之后，否则占点会漏掉本 tick 刚死的那个。range 只有 `Record.run`（`MECH_RECORD` 的追踪）。
 
-## 9. 30 Hz 与空服暂停
+## 9. `commit`：一 tick 唯一搬行的地方
+
+`World.update` 的最后一条语句是 `ecs.commit()`，它按固定顺序做两件事：
+
+1. 扫删除：本 tick 被 `mark_deleted` 置位的行 `swap_remove` 掉；
+2. 落创建：按入队顺序造行、置 `alive`、执行各自的 `init`。
+
+系统从来不在遍历自己的列表时改行集，因此 `Group` / `Columns` 的缓冲与行集在整 tick 内有效；
+代价是新建的实体与判死的实体都晚一个 tick 生效（`docs/dev/ecs.md` §8）。建场代码（`World` 构造、
+`reset_match`、harness 场景）不在 tick 里，自己调一次 `commit` 或走 `create_now` / `delete_now`。
+
+## 10. 30 Hz 与空服暂停
 
 `Net/Server.cs` 的 `game_loop` 是唯一的调用者：
 
@@ -201,7 +213,7 @@ Impact.run
   `GET /events/kills` 的读者是听众、不是飞行员：它拿到心跳，世界照旧停着。
 * 直接驱动 `world` 的工具（`Harness/`）**不走这个循环**，两边都不受影响。
 
-## 10. 改这条流水线的规矩
+## 11. 改这条流水线的规矩
 
 1. 新系统先问"它读谁写的、谁读它写的"，然后把它插到那个位置；顺序的**理由**写进
    `_build_pipeline` 的注释，因为下一处改动会照着那行注释判断。

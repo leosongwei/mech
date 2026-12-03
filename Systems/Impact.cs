@@ -78,7 +78,7 @@ public static class Impact
                     if (kind != Defs.HIT_NONE) _detonate(world, p, wd, pid);
                     break;
             }
-            e.destroy(pid);
+            e.mark_deleted(pid);
         }
     }
 

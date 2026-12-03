@@ -783,7 +783,7 @@ public static class Server
                 if (world.mode_mod.fixed_faction is int fixed_fac) pl.faction = fixed_fac;
                 var name = str(msg, "name", pl.name).Trim();
                 if (name.Length > 0) pl.name = trunc(name, 16);
-                if (world.ecs.is_alive(pl.mech)) world.ecs.destroy(pl.mech);
+                if (world.ecs.is_alive(pl.mech)) world.ecs.mark_deleted(pl.mech);
                 pl.mech = -1;
                 pl.respawn = 0f;
                 pl.death_pos = null;

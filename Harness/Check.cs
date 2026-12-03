@@ -372,4 +372,41 @@ public static class Check
         // are on the field" - the census above is the latter
         Console.WriteLine($"ids minted={world.ecs._high - 0} alive archetypes={world.ecs.archetypes.Count}");
     }
+
+    /// <summary>A pilot with its machine, materialized on the spot: `add_player`
+    /// spawns the hull, and a scene that goes on to write its columns needs the row
+    /// to exist (`Unit`).</summary>
+    internal static Player Pilot(World world, string name)
+    {
+        var pl = world.add_player(name);
+        world.ecs.commit();
+        return pl;
+    }
+
+    /// <summary>A hull for a scene, materialized on the spot.
+    ///
+    /// A scene is built outside the tick loop, so there is no tick end to queue a
+    /// spawn to: `World.spawn_unit` reserves an id and the commit right here makes
+    /// the entity real, which is what the scene code that follows expects.</summary>
+    internal static int Unit(World world, int etype, int faction, float x, float z,
+                             int owner = -1, int[]? weapons = null, float hp_scale = 1f,
+                             int lane = -1, string[]? extra = null, bool crew = true,
+                             float? yaw = null, Action<int>? init = null)
+    {
+        int eid = world.spawn_unit(etype, faction, x, z, owner, weapons, hp_scale, lane,
+                                   extra, crew, yaw, init);
+        world.ecs.commit();
+        return eid;
+    }
+
+    /// <summary>A round for a scene, materialized on the spot (`Unit`).</summary>
+    internal static int Round(World world, int src, int faction, int wid, int kind, Vec3 pos,
+                              Vec3 vel, float life, int target, int beam = -1, Vec3? mem = null,
+                              Vec3? memVel = null, Vec3? orbit = null)
+    {
+        int eid = world.spawn_round(src, faction, wid, kind, pos, vel, life, target, beam,
+                                    mem, memVel, orbit);
+        world.ecs.commit();
+        return eid;
+    }
 }

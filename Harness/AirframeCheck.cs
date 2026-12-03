@@ -73,7 +73,7 @@ public static class AirframeCheck
         // pass is off anyway) - a fired round is measured here, not in a battle
         var start = new Vec3(2000f, world.terrain.height_at(2000f, 800f) + 400f, 800f);
         // it leaves the tube doing 200 m/s, the way `Weapons.fire` hands it over
-        int round = world.spawn_round(-1, Defs.FACTION_BLUE, wid, kind, start,
+        int round = Check.Round(world, -1, Defs.FACTION_BLUE, wid, kind, start,
                                       new Vec3(0f, 200f, 0f), wd.life, -1);
 
         var row = new Row();

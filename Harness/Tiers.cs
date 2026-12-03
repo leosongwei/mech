@@ -50,7 +50,7 @@ public static class Tiers
     public static int run(int minutes, float from = 8f, int seed = 11)
     {
         var world = new World(seed, "battle");
-        var pl = world.add_player("PILOT");
+        var pl = Check.Pilot(world, "PILOT");
         var e = world.ecs;
         Console.WriteLine($"battle world: {world.towns.Count} towns, {world.lanes.Count} lanes, pilot {pl.name}");
         Console.WriteLine("tiers: 6 km mech/APC + smoke | 4.5 km guided | 4 km wreck + shells | 3 km infantry | 2 km base, corpse, bunker");

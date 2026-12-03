@@ -566,11 +566,34 @@ public sealed class ECS
     }
 
     // -- entity lifecycle -------------------------------------------------
-    /// <summary>Spawn an entity owning exactly `comps`.  This is the only place a
-    /// component set is decided.</summary>
-    public int create(IEnumerable<string> comps)
+    /// <summary>The engine's own component: 1 between `mark_deleted` and the commit
+    /// that reaps the row.  Every entity owns it, because `create` appends it to
+    /// every component set (`Ecs/Components.cs`).</summary>
+    public const string FLAG = "should_be_deleted";
+
+    /// <summary>One queued creation: the id minted for it, the archetype it will land
+    /// in, and what to write into the row once it exists.</summary>
+    private sealed class Spawn
     {
-        var key = comps.Distinct().OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        public int eid;
+        public Archetype arch = null!;
+        public Action<int>? init;
+    }
+
+    private readonly List<Spawn> _spawns = new();
+    private readonly List<int> _deletes = new();
+
+    /// <summary>Queue an entity owning exactly `comps`.  This is the only place a
+    /// component set is decided.
+    ///
+    /// The id is minted now, so the caller can store it in a component or in a
+    /// table keyed by id, but the entity does not exist yet: it has no row in any
+    /// archetype, `alive` is false, and every query and every `View` read answers as
+    /// if it were not there.  `commit` (the end of the tick) is what makes it real,
+    /// and `init` is where its columns are written.</summary>
+    public int create(IEnumerable<string> comps, Action<int>? init = null)
+    {
+        var key = comps.Append(FLAG).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToArray();
         if (!_by_key.TryGetValue(KeyOf(key), out var arch))
         {
             foreach (var name in key)
@@ -582,9 +605,9 @@ public sealed class ECS
             _gen += 1;
         }
         int eid = _alloc();
-        _arch[eid] = arch.index;
-        _row[eid] = arch.add(eid, _specs);
-        alive[eid] = true;
+        _arch[eid] = -1;
+        alive[eid] = false;
+        _spawns.Add(new Spawn { eid = eid, arch = arch, init = init });
         return eid;
     }
 
@@ -592,21 +615,80 @@ public sealed class ECS
 
     private static string KeyOf(string[] key) => string.Join('\u0001', key);
 
-    public void destroy(int eid)
+    /// <summary>Flag an entity for reaping at the end of the tick.  It stays alive -
+    /// every query still returns it, every reader still settles it - until `commit`
+    /// removes the row.  Idempotent: a second call on the same entity does nothing.</summary>
+    public void mark_deleted(int eid)
     {
         if (eid < 0 || eid >= _high || !alive[eid]) return;
-        int ai = _arch[eid];
-        if (ai >= 0)
-        {
-            var arch = archetypes[ai];
-            int row = _row[eid];
-            int moved = arch.swap_remove(row);
-            if (moved >= 0) _row[moved] = row;
-            _arch[eid] = -1;
-        }
-        alive[eid] = false;
-        _row[eid] = 0;
+        var arch = archetypes[_arch[eid]];
+        int row = _row[eid];
+        var flag = arch.u8(FLAG);
+        if (flag[row] != 0) return;
+        flag[row] = 1;
+        _deletes.Add(eid);
         destroyed.Add(eid);
+    }
+
+    /// <summary>Make this tick's creations real and reap what was flagged for
+    /// deletion, in that order.  This is the one point in a tick where an archetype's
+    /// rows move, which is what lets every pass hold a row set for the whole tick.
+    ///
+    /// Called at the end of `World.update`; setup code outside a tick (a mode's
+    /// build, a harness scene) calls it once when it is done spawning.</summary>
+    public void commit()
+    {
+        // 1) reaping.  `swap_remove` moves a row here and nowhere else.
+        for (int k = 0; k < _deletes.Count; k++)
+        {
+            int eid = _deletes[k];
+            if (eid < 0 || eid >= _high || !alive[eid]) continue;
+            int ai = _arch[eid];
+            if (ai >= 0)
+            {
+                var arch = archetypes[ai];
+                int row = _row[eid];
+                int moved = arch.swap_remove(row);
+                if (moved >= 0) _row[moved] = row;
+                _arch[eid] = -1;
+            }
+            alive[eid] = false;
+            _row[eid] = 0;
+        }
+        _deletes.Clear();
+        // 2) creation, in the order it was queued, each row written by its own init
+        for (int k = 0; k < _spawns.Count; k++)
+        {
+            var s = _spawns[k];
+            _arch[s.eid] = s.arch.index;
+            _row[s.eid] = s.arch.add(s.eid, _specs);
+            alive[s.eid] = true;
+            s.init?.Invoke(s.eid);
+        }
+        _spawns.Clear();
+    }
+
+    /// <summary>True when a creation is queued and not yet committed; the store is
+    /// only consistent between ticks after `commit`.</summary>
+    public bool pending => _spawns.Count > 0 || _deletes.Count > 0;
+
+    /// <summary>Create an entity on the spot: `create` plus a `commit`, for setup code
+    /// that writes the row straight away (a harness scene, a mode's build).  A system
+    /// inside a tick queues and lets the tick's commit do the work.</summary>
+    public int create_now(IEnumerable<string> comps)
+    {
+        int eid = create(comps);
+        commit();
+        return eid;
+    }
+
+    /// <summary>Delete an entity on the spot: `mark_deleted` plus a `commit`.  This is
+    /// for setup code that builds and tears down scenes outside the tick loop; a
+    /// system inside a tick flags and lets the tick's commit do the work.</summary>
+    public void delete_now(int eid)
+    {
+        mark_deleted(eid);
+        commit();
     }
 
     /// <summary>The next id: one past the last, never an id that has lived before.</summary>
@@ -803,6 +885,9 @@ public sealed class ECS
     /// value comparison would not, like a row pointing past a buffer.</summary>
     public void validate()
     {
+        if (pending)
+            throw new InvalidOperationException(
+                $"uncommitted lifecycle: {_spawns.Count} creation(s), {_deletes.Count} deletion(s)");
         var aliveIds = query();
         foreach (var eid in aliveIds)
         {
@@ -814,6 +899,8 @@ public sealed class ECS
                 throw new InvalidOperationException($"entity {eid}: row {row} outside {arch.n}");
             if (arch.ids[row] != eid)
                 throw new InvalidOperationException($"row {row} of {ai} holds {arch.ids[row]}");
+            if (arch.u8(FLAG)[row] != 0)
+                throw new InvalidOperationException($"entity {eid} is alive and flagged for deletion");
         }
         foreach (var arch in archetypes)
         {

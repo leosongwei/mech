@@ -110,12 +110,12 @@ public static class BeamCheck
         var world = new World(7, "range");
         var e = world.ecs;
         var (lx, lz) = LAUNCHER;
-        int shooter = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, lx, lz,
+        int shooter = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, lx, lz,
                                        weapons: new[] { Defs.WID_AC30, Defs.WID_SACLOS },
                                        crew: false);
         // deep enough in hp that a hit does not end the row: the measurement is the
         // closest approach, not a kill
-        int target = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_BLUE, lx + dist, lz,
+        int target = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_BLUE, lx + dist, lz,
                                       hp_scale: 200f, crew: false);
         var wd = Defs.WEAPONS[Defs.WID_SACLOS];
         var pos = e.fv("pos");
@@ -215,10 +215,10 @@ public static class BeamCheck
         var world = new World(7, "range");
         var e = world.ecs;
         var (lx, lz) = LAUNCHER;
-        int shooter = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, lx, lz,
+        int shooter = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, lx, lz,
                                        weapons: new[] { Defs.WID_AC30, Defs.WID_SACLOS },
                                        crew: false);
-        int target = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_BLUE, lx + 800f, lz,
+        int target = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_BLUE, lx + 800f, lz,
                                       hp_scale: 200f, crew: false);
         Beams.lay(world, shooter, target);          // the operator's lock
         // when the screen goes up, when the guess behind it is too old to fly, and
@@ -247,7 +247,7 @@ public static class BeamCheck
                                                  lz), 45f);
                 }
             }
-            if (now >= liftAt && puff >= 0) { e.destroy(puff); puff = -1; }
+            if (now >= liftAt && puff >= 0) { e.delete_now(puff); puff = -1; }
             world.update(DT);
             while (stage < at_.Length && now >= at_[stage])
             {
@@ -282,13 +282,13 @@ public static class BeamCheck
     {
         var world = new World(7, "range");
         var e = world.ecs;
-        var pl = world.add_player("PAINT");
+        var pl = Check.Pilot(world, "PAINT");
         // the range's own fixtures are hulls with a sight line too, and this row counts
         // every mark the pilot's meta carries: nothing but this hull and the machine
         // doing the painting is left on the map
-        foreach (int id in world.units()) if (id != pl.mech) e.destroy(id);
+        foreach (int id in world.units()) if (id != pl.mech) e.delete_now(id);
         var me = e.fv("pos").get3(pl.mech);
-        int shooter = world.spawn_unit(Defs.ETYPE_MECH, 1 - pl.faction,
+        int shooter = Check.Unit(world, Defs.ETYPE_MECH, 1 - pl.faction,
                                        me.x + 800f, me.z, crew: false);
         var sp = e.fv("pos").get3(shooter);
         var ud = Defs.UNIT_DEFS[e.uv("etype")[pl.mech]];
@@ -322,17 +322,17 @@ public static class BeamCheck
         int puff = _puff(world, new Vec3(mid, world.terrain.height_at(mid, sp.z) + 6f, sp.z), 45f);
         for (int t = 0; t < 3; t++) world.update(DT);
         sb.Append($"   screened: {_marks(world, pl)} ({_beam(world, shooter, ch)})");
-        if (puff >= 0 && e.is_alive(puff)) e.destroy(puff);
+        if (puff >= 0 && e.is_alive(puff)) e.delete_now(puff);
         for (int t = 0; t < 3; t++) world.update(DT);
         sb.Append($"   screen lifted: {_marks(world, pl)}");
 
         // a hull parked on the line: the beam stops on the first body it meets, so the
         // machine behind it is in the dark with the lock still on it
-        int block = world.spawn_unit(Defs.ETYPE_MECH, 1 - pl.faction,
+        int block = Check.Unit(world, Defs.ETYPE_MECH, 1 - pl.faction,
                                      me.x + 400f, me.z, crew: false);
         for (int t = 0; t < 3; t++) world.update(DT);
         sb.Append($"   hull in the way: {_marks(world, pl)} ({_beam(world, shooter, ch)})");
-        if (e.is_alive(block)) e.destroy(block);
+        if (e.is_alive(block)) e.delete_now(block);
         for (int t = 0; t < 3; t++) world.update(DT);
 
         // ...and a sight turned out of the cone takes the hull out of the picture: the
@@ -386,12 +386,12 @@ public static class BeamCheck
     {
         var world = new World(7, "range");
         var e = world.ecs;
-        var pl = world.add_player("BLIND");
+        var pl = Check.Pilot(world, "BLIND");
         // the shop is what fits an arm in the game; here the arm is written on, through
         // the views so no row index is held across a spawn
         e.uv("weapon").set(pl.mech, 1, (byte)Defs.WID_TOPATTACK);
         var me = e.fv("pos").get3(pl.mech);
-        int target = world.spawn_unit(Defs.ETYPE_MECH, 1 - pl.faction,
+        int target = Check.Unit(world, Defs.ETYPE_MECH, 1 - pl.faction,
                                       me.x + 1200f, me.z, hp_scale: 200f, crew: false);
         var truth = e.fv("pos").get3(target);
         // a screen between the two, so the shot really is a blind one
@@ -456,7 +456,7 @@ public static class BeamCheck
             e.fv("pos").set3(target, blind.x, ground, blind.z);
             e.fv("vel").set3(target, 0f, 0f, 0f);
             e.fv("vel_cmd").set3(target, 0f, 0f, 0f);
-            foreach (int sid in e.query("smoke")) e.destroy(sid);
+            foreach (int sid in e.query("smoke")) e.delete_now(sid);
             for (int t = 0; t < 3; t++) world.update(DT);
             var seen = e.fv("tgt_mem").get3(round);
             var now = e.fv("pos").get3(target);
@@ -484,10 +484,10 @@ public static class BeamCheck
         var world = new World(7, "range");
         var e = world.ecs;
         var (lx, lz) = LAUNCHER;
-        int shooter = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, lx, lz,
+        int shooter = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, lx, lz,
                                        weapons: new[] { Defs.WID_AC30, Defs.WID_SACLOS },
                                        crew: false);
-        int target = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_BLUE, lx + 800f, lz,
+        int target = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_BLUE, lx + 800f, lz,
                                       hp_scale: 200f, crew: false);
         float pitch = 0f;
         var sb = new System.Text.StringBuilder();
@@ -550,10 +550,10 @@ public static class BeamCheck
         // beam rider can be locked at all (its `range`, 3400 m)
         const float lx = 300f, lz = 3400f;
         const float far = 3600f;                     // 3.3 km, inside the 3.4 km lock
-        int shooter = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, lx, lz,
+        int shooter = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, lx, lz,
                                        weapons: new[] { Defs.WID_AC30, Defs.WID_SACLOS },
                                        crew: false);
-        int target = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_BLUE, far, far,
+        int target = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_BLUE, far, far,
                                       hp_scale: 200f, crew: false);
         var wd = Defs.WEAPONS[Defs.WID_SACLOS];
         var pos = e.fv("pos");
@@ -678,7 +678,7 @@ public static class BeamCheck
     private static int _puff(World world, Vec3 at, float radius, float ttl = 5f)
     {
         var e = world.ecs;
-        int sid = e.create(Components.PUFF_COMPS);
+        int sid = e.create_now(Components.PUFF_COMPS);
         e.fv("pos").set3(sid, at);
         e.fv("smoke_r").set3(sid, radius, radius * 1.1f, radius);
         e.fv("smoke_t")[sid] = ttl;
@@ -816,7 +816,7 @@ public static class BeamCheck
     {
         var world = new World(7, "range");
         var e = world.ecs;
-        var pl = world.add_player("BEAM");
+        var pl = Check.Pilot(world, "BEAM");
         pl.loadout = new[] { Defs.WID_AC30, Defs.WID_SACLOS };
         // the shop is what fits an arm in the game; here the arm is written on
         int row = e.row_of(pl.mech);
@@ -824,7 +824,7 @@ public static class BeamCheck
         hull.u8("weapon")[row * 2 + 1] = (byte)Defs.WID_SACLOS;
         hull.i("mag")[row * 2 + 1] = 16;
         var mech = e.fv("pos").get3(pl.mech);
-        int target = world.spawn_unit(Defs.ETYPE_MECH, 1 - pl.faction,
+        int target = Check.Unit(world, Defs.ETYPE_MECH, 1 - pl.faction,
                                       mech.x + 700f, mech.z, hp_scale: 200f, crew: false);
         var tgt = e.fv("pos");
 
@@ -889,7 +889,7 @@ public static class BeamCheck
         var world = new World(7, "range");
         var e = world.ecs;
         var (lx, lz) = LAUNCHER;
-        int shooter = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, lx, lz,
+        int shooter = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, lx, lz,
                                        weapons: new[] { Defs.WID_AC30, Defs.WID_SACLOS },
                                        crew: false);
         var wd = Defs.WEAPONS[Defs.WID_SACLOS];
@@ -897,7 +897,7 @@ public static class BeamCheck
         for (int k = 0; k < 5; k++)
         {
             float a = -0.6f + 0.3f * k;
-            ring[k] = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_BLUE,
+            ring[k] = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_BLUE,
                                        lx + MathF.Cos(a) * 900f, lz + MathF.Sin(a) * 900f,
                                        hp_scale: 200f, crew: false);
         }

@@ -100,7 +100,7 @@ public static class Mortality
         // ...and the side stops knowing about it in the same breath: a row is the
         // picture of a hull, and this hull is gone (`Datalink.forget`)
         Datalink.forget(world, eid);
-        e.destroy(eid);
+        e.mark_deleted(eid);
         if (blast is not null)
         {
             // no sides spared: what stands within thirty metres of a hull that just
@@ -153,7 +153,7 @@ public static class Mortality
                    ("proj", eid), ("wid", wd?.wid ?? 0), ("pid", pid), ("firer", firer),
                    ("faction", (int)e.uv("faction")[eid]));
         Datalink.forget(world, eid);
-        e.destroy(eid);
+        e.mark_deleted(eid);
     }
 
     /// <summary>Kill money, for a pilot on the other side - a hull is worth its `reward`.</summary>
@@ -200,14 +200,16 @@ public static class Mortality
         float life = wreckspec[1];
         int kind = (int)wreckspec[2];
         var e = world.ecs;
-        int eid = e.create(Components.DEBRIS_COMPS);
-        e.fv("pos").set3(eid, pos.x, world.terrain.height_at(pos.x, pos.z), pos.z);
-        e.fv("yaw")[eid] = yaw;
-        e.fv("leg_yaw")[eid] = yaw;
-        e.fv("turret_yaw")[eid] = yaw;
-        e.uv("etype")[eid] = (byte)dtype;
-        e.uv("faction")[eid] = (byte)faction;
-        e.fv("wreck_t")[eid] = life;
-        e.uv("wreck_kind")[eid] = (byte)kind;
+        e.create(Components.DEBRIS_COMPS, eid =>
+        {
+            e.fv("pos").set3(eid, pos.x, world.terrain.height_at(pos.x, pos.z), pos.z);
+            e.fv("yaw")[eid] = yaw;
+            e.fv("leg_yaw")[eid] = yaw;
+            e.fv("turret_yaw")[eid] = yaw;
+            e.uv("etype")[eid] = (byte)dtype;
+            e.uv("faction")[eid] = (byte)faction;
+            e.fv("wreck_t")[eid] = life;
+            e.uv("wreck_kind")[eid] = (byte)kind;
+        });
     }
 }

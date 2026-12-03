@@ -244,7 +244,7 @@ public static class NavCheck
         float sx = 300f, sz = 2900f, gx = 1800f, gz = 600f;
         // a crew with no mission: `Front` drives the hulls that carry
         // `front_mission`, and this one is nobody's business but the nav's
-        int eid = world.spawn_unit(Defs.ETYPE_APC, 0, sx, sz, crew: true,
+        int eid = Check.Unit(world, Defs.ETYPE_APC, 0, sx, sz, crew: true,
                                    extra: new[] { AiTags.ENGAGE });
         world.ecs.iv("nav_route")[eid] = -1;
         world.ecs.fv("nav_x")[eid] = gx;
@@ -288,7 +288,7 @@ public static class NavCheck
             // rifleman's own limit (`FOOT_MAX_GRADIENT` 0.80) cannot climb the 0.85
             // faces, which is the ground's job and not this row's
             float gx = 1600f + (k % 4) * 40f, gz = 2600f + (k / 4) * 40f;
-            int eid = world.spawn_unit(Defs.ETYPE_INF_RIFLE, 0, sx, sz, crew: true,
+            int eid = Check.Unit(world, Defs.ETYPE_INF_RIFLE, 0, sx, sz, crew: true,
                                        extra: new[] { AiTags.ENGAGE });
             world.ecs.iv("nav_route")[eid] = -1;
             world.ecs.fv("nav_x")[eid] = gx;
@@ -341,7 +341,7 @@ public static class NavCheck
             int route = world.lane_route(0, lane);
             var pts = world.routes[route].pts;
             // a hull on the lane, with the lane's own route in hand
-            int eid = world.spawn_unit(Defs.ETYPE_APC, 0, pts[Math.Min(2, pts.Count - 1)].x,
+            int eid = Check.Unit(world, Defs.ETYPE_APC, 0, pts[Math.Min(2, pts.Count - 1)].x,
                                        pts[Math.Min(2, pts.Count - 1)].z,
                                        lane: lane, crew: true);
             world.ecs.iv("nav_route")[eid] = route;

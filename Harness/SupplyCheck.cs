@@ -239,7 +239,7 @@ public static class SupplyCheck
         e.uv("ai_task_phase")[eid] = TaskPhase.RETURNING;
         AiSupply.run(world, DT);
         check("serving before the hull dies", e.uv("ai_task_phase")[eid] == TaskPhase.SERVICING);
-        e.destroy(eid);
+        e.delete_now(eid);
         bool ok = true;
         try
         {
@@ -299,7 +299,7 @@ public static class SupplyCheck
     private static int probe(World world)
     {
         var (x, z) = world.base_spawn(Defs.FACTION_RED);
-        int eid = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, x, z, lane: 1,
+        int eid = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, x, z, lane: 1,
                                    extra: new[] { AiTags.FRONT, AiTags.ENGAGE });
         return eid;
     }

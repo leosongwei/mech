@@ -241,16 +241,11 @@ public static class Waves
     /// them is a target.</summary>
     public static int _send(World world, int etype, int faction, int lane, float x, float z)
     {
-        int eid = world.spawn_unit(etype, faction, x, z, lane: lane, extra: _FRONT);
-        var e = world.ecs;
-        var (ex, ez) = world.terrain.bases[1 - faction];
-        float yaw = MathF.Atan2(ez - z, ex - x);
-        e.fv("yaw")[eid] = yaw;
-        e.fv("leg_yaw")[eid] = yaw;
         // fresh out of the gate the machine looks where it is pointed: a sight left
         // on the spawn's random heading would swing the hull round for nothing
-        e.fv("sight_yaw")[eid] = yaw;
-        return eid;
+        var (ex, ez) = world.terrain.bases[1 - faction];
+        float yaw = MathF.Atan2(ez - z, ex - x);
+        return world.spawn_unit(etype, faction, x, z, lane: lane, extra: _FRONT, yaw: yaw);
     }
 
     /// <summary>One mech per lane from each command base, once a minute.</summary>

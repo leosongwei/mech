@@ -31,7 +31,7 @@ public static class NetCheck
     public static int bandwidth(int minutes, float from = 8f, int seed = 11)
     {
         var world = new World(seed, "battle");
-        var pl = world.add_player("PILOT");
+        var pl = Check.Pilot(world, "PILOT");
         Console.WriteLine($"battle world: {world.terrain.w}x{world.terrain.d} tiles, "
                           + $"{world.towns.Count} towns, {world.lanes.Count} lanes, pilot {pl.name}");
         var init = Netcode.static_payload(world);

@@ -18,12 +18,10 @@ public static class Debris
         var ids = e.query("wreck_t");
         if (ids.Length == 0) return;
         var t = e.fv("wreck_t");
-        // the ids are a snapshot: a destroy re-rows the archetype under a live
-        // row, which is why this walks entity ids and not rows
         foreach (int eid in ids)
         {
             t[eid] = t[eid] - dt;
-            if (t[eid] <= 0f) e.destroy(eid);
+            if (t[eid] <= 0f) e.mark_deleted(eid);
         }
     }
 }

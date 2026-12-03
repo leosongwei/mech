@@ -44,26 +44,36 @@ public static class Blasts
         float ed = power.ed;
         if (ed <= 0f) return -1;
         var e = world.ecs;
-        int bid = e.create(Components.BLAST_COMPS);
-        e.fv("pos").set3(bid, pos);
-        // 255 is "no side" and it is deliberately not 0: a burst with no owner
-        // spares nobody, and faction 0 is a faction
-        e.uv("faction")[bid] = (byte)(faction < 0 ? 255 : faction);
-        var pw = e.fv("blast_power");
-        pw.set(bid, 0, ed);
-        pw.set(bid, 1, power.er);
-        e.fv("blast_t")[bid] = life;
-        e.uv("blast_friendly")[bid] = (byte)(friendly ? 1 : 0);
-        e.iv("blast_skip")[bid] = skip;
-        e.iv("blast_pid")[bid] = attrs.pid;
-        if (attrs.by is not null)
+        // the record is read here, not in the init: `in` parameters cannot be
+        // captured, and a burst is built out of values frozen at this call anyway
+        var who = attrs;
+        byte fac = (byte)(faction < 0 ? 255 : faction);
+        float er = power.er;
+        byte friendly_b = (byte)(friendly ? 1 : 0);
+        ushort name = who.by is null ? (ushort)0 : (ushort)Math.Max(0, who.by.Value.name_id);
+        byte etype = who.by is null ? (byte)0 : (byte)Math.Max(0, who.by.Value.etype);
+        byte wid = (byte)Math.Max(0, who.wid);
+        return e.create(Components.BLAST_COMPS, bid =>
         {
-            e.uv16("blast_name")[bid] = (ushort)Math.Max(0, attrs.by.Value.name_id);
-            e.uv("blast_etype")[bid] = (byte)Math.Max(0, attrs.by.Value.etype);
-        }
-        e.uv("blast_wid")[bid] = (byte)Math.Max(0, attrs.wid);
-        e.fv("blast_dist")[bid] = attrs.range;
-        return bid;
+            e.fv("pos").set3(bid, pos);
+            // 255 is "no side" and it is deliberately not 0: a burst with no owner
+            // spares nobody, and faction 0 is a faction
+            e.uv("faction")[bid] = fac;
+            var pw = e.fv("blast_power");
+            pw.set(bid, 0, ed);
+            pw.set(bid, 1, er);
+            e.fv("blast_t")[bid] = life;
+            e.uv("blast_friendly")[bid] = friendly_b;
+            e.iv("blast_skip")[bid] = skip;
+            e.iv("blast_pid")[bid] = who.pid;
+            if (who.by is not null)
+            {
+                e.uv16("blast_name")[bid] = name;
+                e.uv("blast_etype")[bid] = etype;
+            }
+            e.uv("blast_wid")[bid] = wid;
+            e.fv("blast_dist")[bid] = who.range;
+        });
     }
 
     public static void run(World world, float dt)
@@ -77,7 +87,7 @@ public static class Blasts
         {
             _burst(world, bid, sph);
             t[bid] = t[bid] - dt;
-            if (t[bid] <= 0f) e.destroy(bid);
+            if (t[bid] <= 0f) e.mark_deleted(bid);
         }
     }
 

@@ -16,6 +16,12 @@ public static class Components
 {
     public static void register(ECS ecs)
     {
+        // ---- lifecycle --------------------------------------------------
+        // The engine's own component: every entity owns it, `ECS.create` appends it
+        // to every component set.  1 means "flagged by `mark_deleted`, reap the row at
+        // the end of the tick" (see `Ecs/Ecs.cs`).  No factory lists it.
+        ecs.register(ECS.FLAG, Kind.U8);
+
         // ---- transform --------------------------------------------------
         // Two velocities, and the split is the whole point:
         //   `vel`     the velocity the entity is *actually* moving at - `pos` is

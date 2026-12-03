@@ -20,8 +20,8 @@
 | `row` | 实体在它自己 archetype 里的行号 | `a.f("pos")[row * 3 + 0..2]` |
 
 `eid` 不再是存储地址：`ECS._arch[eid]` / `ECS._row[eid]` 把它翻成 (archetype, row)，
-`swap_remove` 会改 `row`，而 `eid` 在实体活着期间不变。**拿到的 `row` 只在这一次访问里有效**——
-同一 tick 里销毁了一个实体，别人的 `row` 可能就变了。
+`swap_remove` 会改 `row`，而 `eid` 在实体活着期间不变，实体死后也不会被发给别人（§8）。
+**拿到的 `row` 只在这一次访问里有效**——同一 tick 里销毁了一个实体，别人的 `row` 可能就变了。
 
 ## 2. 存储形状
 
@@ -155,16 +155,22 @@ if (d.tags.Contains("moves") && !comps.Contains("vel_cmd")) throw ... "a mover m
 一堵墙），所以别拿 `vel_cmd` 当实际速度解算：早期版本的导引头就是这么把机组的指令当速度喂给
 比例导引的，攻顶弹因此打偏一个静止的壳子。
 
-## 8. 生命周期与 id 复用
+## 8. 生命周期与 id 的单调分配
 
-`destroy(eid)`：`swap_remove` 掉那一行、修被搬动者的 `_row`、`alive[eid] = false`、把 `eid` 推回
-`_free`、并追加进 `ECS.destroyed`。
+`destroy(eid)`：`swap_remove` 掉那一行、修被搬动者的 `_row`、`alive[eid] = false`、并追加进
+`ECS.destroyed`。
 
-* **id 立刻可复用**（LIFO），所以"我刚销毁的那个尸体 id"下一秒可能就是别的实体。任何跨 tick
-  持有一个 `eid` 的地方都得接受这件事，冻结归属信息（`proj_pid`、`last_pid`、`blast_pid`）就是为了它。
+* **id 由计数器铸造，绝不重复发放**：`_alloc()` 返回 `_high` 并自增。所以"我刚销毁的那个
+  尸体 id"永远是死的，指针与句柄只可能失效、不可能改指别的东西。
+* **存储是一局一份**：id 空间没有回收，就靠重开一局来回收。`World.reset_match` 直接
+  `ecs = new ECS()` 并重新 `Components.register`，于是下一局的 id 从 0 重新开始（
+  `Core/World.cs`）。一并清掉的是所有按 id 键、跨 tick 活着的表：`world.links` 的行、
+  `world.scan_*`、`world.suppress`、`Systems/AI/Nav/Paths.reset()`。
 * `destroyed` 是给系统看的一 tick 内的名单；`World.update` 开头 `destroyed.Clear()`，所以系统重建
   某个死槽的替代品时不会读到上一 tick 的死亡。
 * `ecs.stamps(size)` + `ecs.stamp_gen()` 是给需要"本 tick 访问过"集合的系统用的暂存区。
+* 线上的 id 也是 32 位（[net.md](../product/systems/net.md) §1.3）：一局之内不回收，一局里
+  出生的实体越多 id 越长，重开一局才归零。
 
 ## 9. Grid：128 m 的粗相
 

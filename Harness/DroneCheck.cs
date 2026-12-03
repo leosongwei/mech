@@ -339,8 +339,8 @@ public static class DroneCheck
             float flown = e.fv("proj_trav").get(round, 0);
             world.update(DT);
             // the row reads the state it had at the top of the tick - the hull is
-            // dead or the round is gone before anything is written back, because a
-            // one-round kill frees the id the drive below would write through
+            // dead or the round is gone before anything is written back, so the drive
+            // below never writes through an id that has ended
             if (!world.ecs.is_alive(round) || !e.is_alive(tid))
             {
                 secs = t * DT;
@@ -784,7 +784,7 @@ public static class DroneCheck
         for (int t = 0; (float)t * DT < 150f; t++)
         {
             if (locked) _aim(world, shooter, _nearest_alive(world, hulls, shooter));
-            // an id can belong to the wreck a round left: only a live *round* is tracked
+            // only a live *round* is tracked
             foreach (int pid in rounds)
                 if (_still_round(e, pid)) was[pid] = e.fv("pos").get3(pid);
             foreach (int hull in hulls)

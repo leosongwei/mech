@@ -6,7 +6,7 @@ import { CLASSES, PROJ_TARGET_LINK, ROWS, TARGET_LINK } from '../../../frontend/
 import { View } from '../../../frontend/src/net/view.js';
 import { CLOCK, HEADER, PROJ_STRIDE } from '../../../frontend/src/net/wire.js';
 
-const SIZE = { u8: 1, u16: 2, f32: 4 };
+const SIZE = { u8: 1, u16: 2, u32: 4, f32: 4 };
 
 function fieldOffset(cls, name) {
   let off = 0;
@@ -28,6 +28,7 @@ function writeRow(dv, off, cls, row) {
       const at = off + k * size;
       if (f[1] === 'u8') dv.setUint8(at, v);
       else if (f[1] === 'u16') dv.setUint16(at, v, true);
+      else if (f[1] === 'u32') dv.setUint32(at, v, true);
       else dv.setFloat32(at, v, true);
     }
     off += size * count;
@@ -49,13 +50,11 @@ function snapshot({ mech = [], apc = [], projectiles = [] } = {}) {
   for (const row of mech) off = writeRow(dv, off, 0, { etype: 3, faction: 1, ...row });
   for (const row of apc) off = writeRow(dv, off, 1, { etype: 4, faction: 1, ...row });
   for (const p of projectiles) {
-    dv.setUint16(off, p.id, true);
-    dv.setUint8(off + 2, p.kind ?? 2);
-    dv.setUint8(off + 3, p.wid ?? 9);
-    dv.setUint8(off + 4, p.faction ?? 1);
-    dv.setUint8(off + 5, p.flags ?? 0);
-    dv.setUint8(off + 6, p.pad6 ?? 0);
-    dv.setUint8(off + 7, p.pad7 ?? 0);
+    dv.setUint32(off, p.id, true);
+    dv.setUint8(off + 4, p.kind ?? 2);
+    dv.setUint8(off + 5, p.wid ?? 9);
+    dv.setUint8(off + 6, p.faction ?? 1);
+    dv.setUint8(off + 7, p.flags ?? 0);
     dv.setFloat32(off + 8, p.x ?? 0, true);
     dv.setFloat32(off + 12, p.y ?? 0, true);
     dv.setFloat32(off + 16, p.z ?? 0, true);
@@ -69,7 +68,7 @@ function snapshot({ mech = [], apc = [], projectiles = [] } = {}) {
 }
 
 test('row widths stay fixed and entity link follows the init capability', () => {
-  assert.deepEqual(ROWS, [76, 48, 30, 25, 20]);
+  assert.deepEqual(ROWS, [80, 52, 32, 27, 22]);
   assert.equal(PROJ_STRIDE, 32);
   const view = new View();
   const frame = snapshot({
@@ -89,12 +88,11 @@ test('row widths stay fixed and entity link follows the init capability', () => 
   assert.equal(view.entities.get(10).link, false, 'a cleared bit must not inherit an old link');
 });
 
-test('projectile +5 bit0 decodes without touching position, velocity or padding', () => {
+test('projectile +7 bit0 decodes without touching position or velocity', () => {
   assert.equal(PROJ_TARGET_LINK, 1);
   const frame = snapshot({
     projectiles: [
-      { id: 20, flags: 1, pad6: 0xff, pad7: 0x80,
-        x: 10, y: 20, z: 30, vx: 40, vy: 50, vz: 60 },
+      { id: 20, flags: 1, x: 10, y: 20, z: 30, vx: 40, vy: 50, vz: 60 },
       { id: 21, flags: 0xfe, x: 70, y: 80, z: 90 },
     ],
   });
@@ -111,6 +109,15 @@ test('projectile +5 bit0 decodes without touching position, velocity or padding'
   assert.deepEqual(
     [view.projectiles[1].x, view.projectiles[1].y, view.projectiles[1].z],
     [70, 80, 90]);
+});
+
+test('an id past 65535 stays its own row: ids are minted once and never recycled', () => {
+  const big = 70000, twin = big + 65536;
+  const view = new View();
+  view.absorb(snapshot({ mech: [{ id: big, pos: [1, 0, 0] }, { id: twin, pos: [2, 0, 0] }] }));
+  assert.equal(view.entities.size, 2);
+  assert.equal(view.entities.get(big).tx, 1);
+  assert.equal(view.entities.get(twin).tx, 2);
 });
 
 test('init datalink is optional and only the value 1 enables decoding', async () => {

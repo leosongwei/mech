@@ -1,17 +1,20 @@
 // The five per-class row layouts, as data.
 //
 // A unit row is as wide as its *kind* needs (`Netcode.ROWS`): the classes are mech
-// 74 B, apc 46 B, base 30 B, wreck/bunker 25 B, infantry/civilian/corpse 20 B, and
-// the header carries one count per class in that order.  The table below *is* the
-// layout: no byte offset is written down anywhere, they fall out of the field order
-// and the width of its type, so a new class is one entry and a width that drifts
-// from the server cannot hide - the decode cursor misses the block behind it and
-// `view.absorb` throws with both numbers.
+// 80 B, apc 52 B, base 32 B, wreck/bunker 27 B, infantry/civilian/corpse 22 B, and
+// the header carries one count per class in that order.  An entity id is a u32 on
+// both sides of the wire: ids are minted once per round (`Ecs/Ecs.cs`) and nothing
+// bounds them to 65536.  The table below *is* the layout: no byte offset is written
+// down anywhere, they fall out of the field order and the width of its type, so a
+// new class is one entry and a width that drifts from the server cannot hide - the
+// decode cursor misses the block behind it and `view.absorb` throws with both
+// numbers.
 //
 // Every field in `EVERY_ROW` is carried by every class; every other field is
 // optional and has a default (`CLEAR`), which is what `resetRow` writes back
-// before a row is decoded: entity ids are recycled, and a rifleman is not to
-// inherit the magazines of the mech whose id he took.
+// before a row is decoded: ids start over at the bottom of each round
+// (`World.reset_match`), so the id a mech carried last round may be a rifleman's
+// now, and a rifleman is not to inherit the magazines of the mech it was.
 
 import { TICK_HZ } from '../core/config.js';
 import { TAU } from '../core/math.js';
@@ -23,7 +26,7 @@ import { TAU } from '../core/math.js';
 const ACC_TAU = 0.25;           // s
 const ACC_JUMP = 25;            // m/s^2, against a mech's 9.3 and an APC's 8
 
-const SIZE = { u8: 1, u16: 2, f32: 4 };
+const SIZE = { u8: 1, u16: 2, u32: 4, f32: 4 };
 
 export const TARGET_LINK = 1 << 6;       // MECH / APC flags: shared target observation
 export const PROJ_TARGET_LINK = 1 << 0;  // projectile +5: shared guided-round observation
@@ -39,10 +42,10 @@ export const isAirRound = (kind) => kind === AIR_ROUND.ROCKET
 export const CLASSES = [
   {
     name: 'mech',               // everything: hull, arms, magazines, the sight head
-    bytes: 76,
+    bytes: 80,
     fields: [
-      ['id', 'u16'], ['etype', 'u8'], ['faction', 'u8'],
-      ['owner', 'u8'], ['flags', 'u8'], ['target', 'u16'],
+      ['id', 'u32'], ['etype', 'u8'], ['faction', 'u8'],
+      ['owner', 'u8'], ['flags', 'u8'], ['target', 'u32'],
       ['pos', 'f32', 3], ['yaw', 'f32'],
       ['pitch', 'f32'], ['turret', 'f32'], ['leg', 'f32'],
       ['vel', 'f32', 3],
@@ -54,10 +57,10 @@ export const CLASSES = [
   },
   {
     name: 'apc',                // turret and velocity, no arms and no sight head
-    bytes: 48,
+    bytes: 52,
     fields: [
-      ['id', 'u16'], ['etype', 'u8'], ['faction', 'u8'],
-      ['owner', 'u8'], ['flags', 'u8'], ['target', 'u16'],
+      ['id', 'u32'], ['etype', 'u8'], ['faction', 'u8'],
+      ['owner', 'u8'], ['flags', 'u8'], ['target', 'u32'],
       ['pos', 'f32', 3], ['yaw', 'f32'],
       ['pitch', 'f32'], ['turret', 'f32'],
       ['vel', 'f32', 3], ['hp', 'u16'],
@@ -66,26 +69,26 @@ export const CLASSES = [
   },
   {
     name: 'base',               // a body, its gun, one hp pool
-    bytes: 30,
+    bytes: 32,
     fields: [
-      ['id', 'u16'], ['etype', 'u8'], ['faction', 'u8'],
+      ['id', 'u32'], ['etype', 'u8'], ['faction', 'u8'],
       ['pos', 'f32', 3], ['yaw', 'f32'],
       ['pitch', 'f32'], ['turret', 'f32'], ['hp', 'u16'],
     ],
   },
   {
     name: 'wreck',              // a body, a heading, what it used to be (bits 4-5)
-    bytes: 25,
+    bytes: 27,
     fields: [
-      ['id', 'u16'], ['etype', 'u8'], ['faction', 'u8'], ['flags', 'u8'],
+      ['id', 'u32'], ['etype', 'u8'], ['faction', 'u8'], ['flags', 'u8'],
       ['pos', 'f32', 3], ['yaw', 'f32'], ['leg', 'f32'],
     ],
   },
   {
     name: 'infantry',           // infantry / civilian / corpse: a point and a heading
-    bytes: 20,
+    bytes: 22,
     fields: [
-      ['id', 'u16'], ['etype', 'u8'], ['faction', 'u8'],
+      ['id', 'u32'], ['etype', 'u8'], ['faction', 'u8'],
       ['pos', 'f32', 3], ['yaw', 'f32'],
     ],
   },
@@ -100,13 +103,16 @@ const EVERY_ROW = new Set(['id', 'etype', 'faction', 'pos', 'yaw']);
 // repeated field: `pos` and `vel` are the same three floats whatever the class
 // calls them, and `arm_hp` / `ammo` / `mag` / `weapon` are one per arm.
 const PUT = {
-  id: (e, dv, o) => { e.id = dv.getUint16(o, true); },
+  id: (e, dv, o) => { e.id = dv.getUint32(o, true); },
   etype: (e, dv, o) => { e.type = dv.getUint8(o); },
   faction: (e, dv, o) => { e.faction = dv.getUint8(o); },
   owner: (e, dv, o) => { e.owner = dv.getUint8(o); },
   flags: (e, dv, o) => { e.flags = dv.getUint8(o); },
-  // nothing in the sights is 65535 on the wire and -1 on this side
-  target: (e, dv, o) => { const t = dv.getUint16(o, true); e.target = t === 65535 ? -1 : t; },
+  // nothing in the sights is 0xFFFFFFFF on the wire and -1 on this side
+  target: (e, dv, o) => {
+    const t = dv.getUint32(o, true);
+    e.target = t === 0xFFFFFFFF ? -1 : t;
+  },
   // the snapshot's position and heading are the *targets* the render state eases
   // towards (`view.interpolate`); the pose itself is kept next to them
   pos: (e, dv, o, k) => {

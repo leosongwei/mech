@@ -50,8 +50,7 @@ internal static class MechLog
 /// One record, three carriers, because only one of them is still alive when the
 /// death is judged: a round freezes it at the muzzle (`proj_*`), a burst at
 /// creation (`blast_*`), and the hit writes it onto the hull it hurt (`last_*`) -
-/// the round is destroyed a stage before `Mortality` runs and its id can already
-/// belong to the burst it left.  `from_round` / `from_blast` / `from_victim` are
+/// the round is destroyed a stage before `Mortality` runs.  `from_round` / `from_blast` / `from_victim` are
 /// those three reads; `Systems/Support/KillFeed.cs` is the one reader of the last.
 ///
 /// `pid`, `by` and `wid` were the same three facts threaded through `apply` as

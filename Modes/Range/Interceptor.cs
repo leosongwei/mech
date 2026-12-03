@@ -60,9 +60,8 @@ public sealed class Interceptor
     public void update(World world, float dt)
     {
         var e = world.ecs;
-        // the same id-reuse trap as the targets: a destroyed hull's id is taken by
-        // the blast it left behind, and "it is alive" would then mean "a burst
-        // entity stands where the post used to be" - it would never respawn
+        // the post stands for as long as the hull behind its id does: shoot that
+        // hull to pieces and the post is empty until it is put up again
         if (eid >= 0 && !(e.is_alive(eid) && e.has(eid, "moves")))
         {
             eid = -1;                 // shot to pieces: post it again shortly

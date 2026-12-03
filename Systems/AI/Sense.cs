@@ -86,10 +86,9 @@ public static class Sense
                 if (tid >= 0)
                 {
                     // `Scan.faction_of` is this tick's answer to "is this still a hull
-                    // that may be fought": an id recycled into a wreck, a corpse or a
-                    // smoke puff answers -1, and a hull of our own side is dropped on
-                    // the spot (a wreck the crew shot is the case the timer used to
-                    // keep firing at)
+                    // that may be fought": a wreck, a corpse or a smoke puff answers
+                    // -1, and a hull of our own side is dropped on the spot (a wreck
+                    // the crew shot is the case the timer used to keep firing at)
                     int fac = Scan.faction_of(world, tid);
                     if (fac < 0 || fac == r.faction)
                     {

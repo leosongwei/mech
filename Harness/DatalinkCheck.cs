@@ -131,7 +131,7 @@ public static class DatalinkCheck
         bool missile_link = Datalink.missile_known(world, Defs.FACTION_RED, missile);
         byte[] missileFrame = Netcode.snapshot_bytes(world, view);
         int pr = FindProjectile(missileFrame, missile);
-        bool missile_bit = pr >= 0 && (missileFrame[pr + 5] & 1) != 0;
+        bool missile_bit = pr >= 0 && (missileFrame[pr + 7] & 1) != 0;
         Line("missile", $"observed {missile_link}, wire bit {missile_bit}", missile_link && missile_bit, ref bad);
 
         // the loitering munition is the third guided round on the link, and the one
@@ -153,7 +153,7 @@ public static class DatalinkCheck
         bool away_link = Datalink.missile_known(world, Defs.FACTION_RED, away);
         byte[] loiterFrame = Netcode.snapshot_bytes(world, view);
         int lr = FindProjectile(loiterFrame, loiter);
-        bool loiter_bit = lr >= 0 && (loiterFrame[lr + 5] & 1) != 0;
+        bool loiter_bit = lr >= 0 && (loiterFrame[lr + 7] & 1) != 0;
         Line("munition", $"closing {loiter_link}, wire bit {loiter_bit}, opening {away_link}",
              loiter_link && loiter_bit && !away_link, ref bad);
 
@@ -173,7 +173,7 @@ public static class DatalinkCheck
         bool rocket_away = Datalink.missile_known(world, Defs.FACTION_RED, rocketAway);
         byte[] rocketFrame = Netcode.snapshot_bytes(world, view);
         int rr = FindProjectile(rocketFrame, rocket);
-        bool rocket_bit = rr >= 0 && (rocketFrame[rr + 5] & 1) != 0;
+        bool rocket_bit = rr >= 0 && (rocketFrame[rr + 7] & 1) != 0;
         Line("rocket", $"closing {rocket_link}, wire bit {rocket_bit}, opening {rocket_away}",
              rocket_link && rocket_bit && !rocket_away, ref bad);
         Guidance(ref bad);
@@ -182,7 +182,8 @@ public static class DatalinkCheck
         Volley(ref bad);
         Assign(ref bad);
         Memory(ref bad);
-        Reuse(ref bad);
+        Death(ref bad);
+        Reset(ref bad);
 
         e.validate();
         return bad == 0 ? 0 : 1;
@@ -610,17 +611,16 @@ public static class DatalinkCheck
         e.validate();
     }
 
-    /// <summary>A hull dies and something else takes its id in the same tick.
+    /// <summary>A hull dies, and its row leaves the table in the same tick.
     ///
-    /// The table is keyed by id and nothing else, and `Ecs._alloc` pops a stack: the id of
-    /// whatever just died is the next one handed out - the burst first, then the wreck, then
-    /// whatever spawns next.  A row collected by the next tick's `is_alive` check would be
-    /// describing that burst, at the dead hull's last place, for the whole of
-    /// `Datalink.MEMORY`: a contact with no hull behind it that the assignment would keep
-    /// sending rounds at.  So death forgets the row, and what the row said about a hull must
-    /// not survive into whatever answers to that id next.
+    /// The table is keyed by id and nothing else, and an id is minted once and never
+    /// handed out again (`Ecs/Ecs.cs`), so a row left behind would not be collected by
+    /// any later `is_alive` check that means a *different* entity - it would simply
+    /// describe a corpse for the whole of `Datalink.MEMORY`: a contact with no hull
+    /// behind it that the assignment would keep sending rounds at the place it died.
+    /// So death forgets the row, in both tables, in the same breath.
     /// </summary>
-    private static void Reuse(ref int bad)
+    private static void Death(ref int bad)
     {
         var world = new World(7, "range");
         world.systems.Remove(Modes.Range.Targets.run);
@@ -644,24 +644,66 @@ public static class DatalinkCheck
         // ends a hull in the game
         e.fv("hp")[hull] = 0f;
         world.update(DT);
-        // the id is alive again, and it is not the hull any more
-        bool reused = e.is_alive(hull) && !e.has(hull, "etype");
+        // the id is dead and nothing answers to it: neither the burst the death left nor
+        // the hull spawned behind the observer a moment later
+        bool gone = !e.is_alive(hull);
         bool forgotten = Datalink.remember(world, Defs.FACTION_RED, hull) is null
                          && !Datalink.known(world, Defs.FACTION_RED, hull);
         bool no_contact = !HasContact(Netcode.contacts_bytes(world, Defs.FACTION_RED),
                                       Defs.ETYPE_APC, Defs.FACTION_BLUE, stale: null);
-        // ...and a hull spawned behind the observer is not on the picture until somebody
-        // looks at it: a dead id's row is not a hole the next spawn falls into
         int next = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx - 900f, sz,
                                     weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
         world.update(DT);
+        bool new_id = next != hull && e.is_alive(next);
         bool fresh = Datalink.remember(world, Defs.FACTION_RED, next) is not null;
-        Line("link-reuse", $"on the link {on_link}, sent {assigned}, id taken by the wreck"
-                           + $" {reused}, row forgotten {forgotten}, off the contacts"
-                           + $" {no_contact}, a hull of that id again asks for a look"
-                           + $" {!fresh}",
-             on_link && assigned && reused && forgotten && no_contact && !fresh, ref bad);
+        Line("link-death", $"on the link {on_link}, sent {assigned}, the id dead for good"
+                           + $" {gone}, row forgotten {forgotten}, off the contacts"
+                           + $" {no_contact}, the next hull on an id of its own {new_id}"
+                           + $" and off the picture {!fresh}",
+             on_link && assigned && gone && forgotten && no_contact && new_id && !fresh,
+             ref bad);
         e.validate();
+    }
+
+    /// <summary>A round ends and the next one opens on an engine of its own.
+    ///
+    /// Ids are minted by a counter and never handed out twice, so the store is per round
+    /// (`World.reset_match`): the next round's ids start at the bottom again, nothing of
+    /// the last round answers to one, and the side's picture goes with the hulls it
+    /// described - no contact of the last round can be a hull of this one.
+    /// </summary>
+    private static void Reset(ref int bad)
+    {
+        var world = new World(7, "range");
+        world.systems.Remove(Modes.Range.Targets.run);
+        world.systems.Remove(Modes.Range.Interceptor.run);
+        var e = world.ecs;
+        Clean(world);
+        var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
+        int observer = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+                                        weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        int hull = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 700f, sz,
+                                    weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        Aim(world, observer, hull);
+        world.update(DT);
+        bool on_link = Datalink.remember(world, Defs.FACTION_RED, hull) is not null;
+        world.reset_match();
+        bool fresh = !ReferenceEquals(world.ecs, e);
+        bool old_id_dead = !world.ecs.is_alive(hull);
+        int next = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 700f, sz,
+                                    weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        bool from_bottom = next < hull;
+        world.update(DT);
+        bool off_the_link = Datalink.remember(world, Defs.FACTION_RED, next) is null;
+        bool no_contact = !HasContact(Netcode.contacts_bytes(world, Defs.FACTION_RED),
+                                      Defs.ETYPE_APC, Defs.FACTION_BLUE, stale: null);
+        Line("link-reset", $"on the link {on_link}, a fresh engine {fresh}, the last"
+                           + $" round's id dead {old_id_dead}, ids from the bottom again"
+                           + $" {from_bottom}, no row for the new hull {off_the_link},"
+                           + $" off the contacts {no_contact}",
+             on_link && fresh && old_id_dead && from_bottom && off_the_link && no_contact,
+             ref bad);
+        world.ecs.validate();
     }
 
     /// <summary>A red crew on a hostile APC 700 m east with `wid` on one arm and `other`
@@ -756,7 +798,8 @@ public static class DatalinkCheck
             int n = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(Netcode.CLOCK + c * 2));
             int stride = Netcode.stride_of(c);
             for (int k = 0; k < n; k++, off += stride)
-                if (BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(off)) == id) return off;
+                if (BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(off)) == (uint)id)
+                    return off;
         }
         return -1;
     }
@@ -771,7 +814,8 @@ public static class DatalinkCheck
         }
         int np = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(Netcode.CLOCK + 10));
         for (int k = 0; k < np; k++, off += Netcode.PROJ_STRIDE)
-            if (BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(off)) == id) return off;
+            if (BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(off)) == (uint)id)
+                return off;
         return -1;
     }
 

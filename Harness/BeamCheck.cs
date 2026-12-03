@@ -708,8 +708,8 @@ public static class BeamCheck
         return MathF.Sqrt(dx * dx + dy * dy + dz * dz);
     }
 
-    /// <summary>An id that is still a hull: `is_alive` answers "the id exists", and
-    /// the blast a dead one leaves behind holds the id for a tick.</summary>
+    /// <summary>An id that is still a hull: alive, and in an archetype that carries
+    /// `unit` (a corpse, a wreck and a burst are none of them a hull).</summary>
     private static bool _hull(ECS e, int eid) => e.is_alive(eid) && e.has(eid, "unit");
 
     private static void _cut(World world, Cut cut, int shooter, float lx, float lz, int target,

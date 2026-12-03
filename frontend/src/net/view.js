@@ -36,7 +36,7 @@ export class View {
     for (let cls = 0; cls < CLASSES.length; cls++) {
       const n = dv.getUint16(CLOCK + cls * 2, true);
       for (let k = 0; k < n; k++) {
-        const id = dv.getUint16(off, true);
+        const id = dv.getUint32(off, true);
         let e = this.entities.get(id);
         if (!e) {
           e = newEntity(id);
@@ -64,12 +64,12 @@ export class View {
     const proj = [];
     const nProj = dv.getUint16(CLOCK + 10, true);
     for (let k = 0; k < nProj; k++) {
-      const flags = dv.getUint8(off + 5);
+      const flags = dv.getUint8(off + 7);
       proj.push({
-        id: dv.getUint16(off, true),
-        kind: dv.getUint8(off + 2),
-        wid: dv.getUint8(off + 3),
-        faction: dv.getUint8(off + 4),
+        id: dv.getUint32(off, true),
+        kind: dv.getUint8(off + 4),
+        wid: dv.getUint8(off + 5),
+        faction: dv.getUint8(off + 6),
         link: this.datalink && !!(flags & PROJ_TARGET_LINK),
         x: dv.getFloat32(off + 8, true),
         y: dv.getFloat32(off + 12, true),
@@ -88,8 +88,8 @@ export class View {
     const nSmoke = dv.getUint16(CLOCK + 12, true);
     const smoke = [];
     for (let k = 0; k < nSmoke; k++) {
-      const id = dv.getUint16(off, true);
-      const flags = dv.getUint8(off + 2);
+      const id = dv.getUint32(off, true);
+      const flags = dv.getUint8(off + 32);
       const x = dv.getFloat32(off + 4, true);
       const y = dv.getFloat32(off + 8, true);
       const z = dv.getFloat32(off + 12, true);

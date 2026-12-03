@@ -188,8 +188,9 @@ public static class FcsCheck
         }
     }
 
-    /// <summary>Is this id still the hull it was, and not the wreck its id was handed
-    /// to?  An id is an address, not an identity - the archetype is the identity.</summary>
+    /// <summary>Is this id still a hull: alive, and in an archetype that carries
+    /// `unit`?  A hull that dies is gone, and the check wants to know that the id never
+    /// comes back as something else.</summary>
     private static bool IsHull(ECS e, int id)
     {
         var a = e.arch_of(id);
@@ -510,7 +511,7 @@ public static class FcsCheck
             }
             world.events.Clear();
         }
-        // a hull that is gone took everything it had (its id belongs to the wreck)
+        // a hull that is gone took everything it had
         killed |= !IsHull(e, target);
         float hurt = killed ? hp0 : MathF.Max(0f, hp0 - e.fv("hp")[target]);
         e.destroy(shooter);
@@ -568,8 +569,8 @@ public static class FcsCheck
             // would be measured against the wrong hull
             Sweep(world, shooter, target);
             // a target that has been destroyed stops the scenario.  The archetype is
-            // the test rather than `is_alive`: the hull's id is recycled by the wreck
-            // it leaves, and a wreck is alive with no `vel` to script
+            // the test rather than `is_alive` alone: a wreck carries no `vel` to
+            // script
             if (!IsHull(e, target)) { killed = true; break; }
             // script the target: a straight crossing at `Speed`, whatever the world does
             var tp = e.fv("pos");

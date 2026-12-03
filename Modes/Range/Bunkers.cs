@@ -27,19 +27,14 @@ public static class Bunkers
     /// <summary>Spawn one bunker per anchor and return their entity ids.</summary>
     public static List<int> place(World world)
     {
-        var e = world.ecs;
         var terrain = world.terrain;
         var (sx, sz) = terrain.bases[Defs.FACTION_RED];
         var ids = new List<int>();
         foreach (var (ax, az) in BUNKER_ANCHORS)
         {
             var (x, z) = _high_point(terrain, ax, az);
-            int eid = world.spawn_unit(Defs.ETYPE_BUNKER, Defs.FACTION_NATURE, x, z);
             float yaw = MathF.Atan2(sz - z, sx - x);      // face the firing line
-            e.fv("yaw")[eid] = yaw;
-            e.fv("turret_yaw")[eid] = yaw;
-            e.fv("leg_yaw")[eid] = yaw;
-            ids.Add(eid);
+            ids.Add(world.spawn_unit(Defs.ETYPE_BUNKER, Defs.FACTION_NATURE, x, z, yaw: yaw));
         }
         return ids;
     }

@@ -89,7 +89,7 @@ public static class InterceptCheck
                 // park the target on open ground, the shooter to its +x
                 var tgtPos = new Vec3(2600f, 0f, 900f);
                 tgtPos = new Vec3(tgtPos.x, world.terrain.height_at(tgtPos.x, tgtPos.z), tgtPos.z);
-                int target = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, tgtPos.x, tgtPos.z,
+                int target = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, tgtPos.x, tgtPos.z,
                                               crew: false);
                 // the shooter on open ground, along +x unless that is off the
                 // range's 4 km map - a hull built past the edge stands on nothing
@@ -98,7 +98,7 @@ public static class InterceptCheck
                 float side = tgtPos.x + dist > world.terrain.w * Terrain.TILE - 100f ? -1f : 1f;
                 var sp = new Vec3(tgtPos.x + dist * side, 0f, tgtPos.z);
                 sp = new Vec3(sp.x, world.terrain.height_at(sp.x, sp.z), sp.z);
-                int shooter = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sp.x, sp.z,
+                int shooter = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, sp.x, sp.z,
                                                weapons: new[] { Defs.WID_AC30, wid },
                                                crew: false);
                 e.iv("target")[shooter] = target;
@@ -158,7 +158,7 @@ public static class InterceptCheck
         // the shooter: an ordinary mech the mode does not drive (no `range_drone`
         // tag), so it is a puppet exactly like the Python tool's scripted one
         float sx = postPos.x + dist, sz = postPos.z;
-        int shooter = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+        int shooter = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
                                        weapons: new[] { Defs.WID_AC30, wid }, crew: false);
         // a lock weapon on an ownerless hull takes the crew's `target` as its lock
         world.ecs.iv("target")[shooter] = postEid;

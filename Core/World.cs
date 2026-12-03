@@ -153,6 +153,10 @@ public sealed class World
         }
         mode_mod.setup(this);
         register_routes();
+        // the mode's fixtures are built outside a tick, so their spawns are committed
+        // here: every reader of `world.interceptor`, `world.base_entity` and the rest
+        // gets an id whose row exists
+        ecs.commit();
         _build_pipeline();
     }
 
@@ -306,10 +310,18 @@ public sealed class World
     ///
     /// `extra` is what a *mission* adds on top of that: the `raider` tag, or the
     /// `front_mission` + `crew_engage` pair a lane hull needs.
+    ///
+    /// `yaw` is the heading it is born facing; without one it draws a random heading.
+    /// `init` is what a caller adds to the row after the factory's own writes - the
+    /// mission columns a lane hull or a raider needs.
+    ///
+    /// The returned id is a *reserved* id (`ECS.create`): the entity exists from the
+    /// tick's commit on, so nothing may read its columns before then.
     /// </summary>
     public int spawn_unit(int etype, int faction, float x, float z, int owner = -1,
                           int[]? weapons = null, float hp_scale = 1f,
-                          int lane = -1, string[]? extra = null, bool crew = true)
+                          int lane = -1, string[]? extra = null, bool crew = true,
+                          float? yaw = null, Action<int>? init = null)
     {
         var e = ecs;
         var d = Defs.UNIT_DEFS[etype];
@@ -353,95 +365,102 @@ public sealed class World
             if (arms) comps.AddRange(Components.AI_TASK_COMPS);
         }
         if (extra != null) comps.AddRange(extra);
-        int eid = e.create(comps);
-        float yaw = rng.random() * MathUtil.TAU;
-        var pos = e.row_f(eid, "pos", out int row);
+        // everything the row is made of is decided here, in the caller's order: the
+        // yaw draw, the name pool and the loadout are three draws on the tick's
+        // serial stream, and `create` queues only the writes that follow
+        float drawn = rng.random() * MathUtil.TAU;
+        float face = yaw ?? drawn;
         float h = terrain.height_at(x, z);
-        pos[row * 3] = x; pos[row * 3 + 1] = h; pos[row * 3 + 2] = z;
-        e.fv("vel").set3(eid, 0f, 0f, 0f);
-        e.fv("vel_cmd").set3(eid, 0f, 0f, 0f);
-        e.fv("yaw")[eid] = yaw;
-        e.fv("turret_yaw")[eid] = yaw;
-        e.fv("leg_yaw")[eid] = yaw;
-        e.fv("pitch")[eid] = 0f;
-        // the sight starts on the hull's own line of sight, or a fresh mech would
-        // swing its hull round to nothing on its first tick
-        e.fv("sight_yaw")[eid] = yaw;
-        e.fv("sight_pitch")[eid] = 0f;
-        // a crew's sight head starts looking level, the way the machine faces, so its
-        // first search sector is one turn away and not a swing out of nowhere.  Its
-        // three numbers are the platform's: the window a designator can hold a line in,
-        // the type's own sight, and the one rate no platform branches on
-        // (`Systems/Sight/`).
-        if (crew)
-        {
-            e.fv("gaze").set(eid, 0, yaw);
-            e.fv("gaze").set(eid, 1, 0f);
-            e.fv("gaze_cmd").set(eid, 0, yaw);
-            e.fv("gaze_cmd").set(eid, 1, 0f);
-            e.fv("gaze_rate").set(eid, 0, Systems.Slew.RATE);
-            e.fv("gaze_rate").set(eid, 1, Systems.Slew.RATE);
-            e.fv("gaze_fov")[eid] = Defs.BEAM_CONE;
-            e.fv("gaze_reach")[eid] = d.sight;
-            e.fv("gaze_resolve")[eid] = 0f;
-            var eye = Systems.Head.eye_of(new Vec3(x, h, z), etype, yaw, d.height);
-            e.fv("gaze_eye").set3(eid, eye);
-        }
-        e.uv("etype")[eid] = (byte)etype;
-        e.uv("faction")[eid] = (byte)faction;
-        e.iv("owner")[eid] = owner;
-        // one pool, and `hp <= 0` is the whole of "dead"; a hull with arms gets
-        // one pool more per arm, which is the only difference there is
-        float hp = d.hp * hp_scale;
-        e.fv("hp")[eid] = hp;
-        e.fv("hpmax")[eid] = hp;
+        int path_i = lane >= 0 ? lane_index_near(lane, x, z, faction) : 0;
+        int route = crew && d.tags.Contains("moves") && lane >= 0 ? lane_route(faction, lane) : -1;
+        int name = -1;
         if (arms)
         {
-            var armv = e.fv("arm_hp");
-            var armmax = e.fv("arm_hpmax");
-            for (int k = 0; k < 2 && k < d.arms!.Length; k++)
-            {
-                armv.set(eid, k, d.arms[k] * hp_scale);
-                armmax.set(eid, k, d.arms[k] * hp_scale);
-            }
-        }
-        e.fv("armor").set(eid, 0, d.dp);
-        e.fv("armor").set(eid, 1, d.de);
-        // what the kill feed calls it.  A hull with `arms` is a crew - a pilot's
-        // machine carries his callsign, an AI crew draws one off the pool; a car
-        // or a man has no name and answers to its type ("APC", "INFANTRY").
-        if (arms)
-        {
-            if (owner >= 0 && players.ContainsKey(owner))
-                e.uv16("name_id")[eid] = (ushort)name_id(players[owner].name);
-            else if (owner < 0)
-                e.uv16("name_id")[eid] = (ushort)name_id(Defs.ai_name(rng));
+            if (owner >= 0 && players.ContainsKey(owner)) name = name_id(players[owner].name);
+            else if (owner < 0) name = name_id(Defs.ai_name(rng));
         }
         int[] ws = weapons ?? (arms ? Defs.ai_loadout(rng) : d.weapons);
-        for (int arm = 0; arm < 2; arm++)
+        var eye = crew ? Systems.Head.eye_of(new Vec3(x, h, z), etype, face, d.height) : default;
+        float hp = d.hp * hp_scale;
+        return e.create(comps, id =>
         {
-            int wid = ws[arm];
-            var wd = Defs.WEAPONS[wid];
-            e.uv("weapon").set(eid, arm, (byte)wid);
-            e.iv("mag").set(eid, arm, wd.mag);
-            e.iv("ammo").set(eid, arm, wd.reserve);
-        }
-        e.uv("lane")[eid] = (byte)(lane >= 0 ? lane : 255);
-        // a unit that was given a lane starts on the stretch it spawned nearest
-        // to - a car told to follow the lane from its first way point would drive
-        // back to the base before setting off
-        e.iv("path_i")[eid] = lane >= 0 ? lane_index_near(lane, x, z, faction) : 0;
-        e.uv("ai_state")[eid] = 0;
-        // a hull given a lane starts out following it (`Core/Nav.cs`): the crew
-        // below only has to say how fast
-        if (crew && d.tags.Contains("moves") && lane >= 0)
-            e.iv("nav_route")[eid] = lane_route(faction, lane);
-        if (etype == Defs.ETYPE_CIV)
-        {
-            e.fv("home_x")[eid] = x;
-            e.fv("home_z")[eid] = z;
-        }
-        return eid;
+            var pos = e.row_f(id, "pos", out int row);
+            pos[row * 3] = x; pos[row * 3 + 1] = h; pos[row * 3 + 2] = z;
+            e.fv("vel").set3(id, 0f, 0f, 0f);
+            e.fv("vel_cmd").set3(id, 0f, 0f, 0f);
+            e.fv("yaw")[id] = face;
+            e.fv("turret_yaw")[id] = face;
+            e.fv("leg_yaw")[id] = face;
+            e.fv("pitch")[id] = 0f;
+            // the sight starts on the hull's own line of sight, or a fresh mech would
+            // swing its hull round to nothing on its first tick
+            e.fv("sight_yaw")[id] = face;
+            e.fv("sight_pitch")[id] = 0f;
+            // a crew's sight head starts looking level, the way the machine faces, so its
+            // first search sector is one turn away and not a swing out of nowhere.  Its
+            // three numbers are the platform's: the window a designator can hold a line in,
+            // the type's own sight, and the one rate no platform branches on
+            // (`Systems/Sight/`).
+            if (crew)
+            {
+                e.fv("gaze").set(id, 0, face);
+                e.fv("gaze").set(id, 1, 0f);
+                e.fv("gaze_cmd").set(id, 0, face);
+                e.fv("gaze_cmd").set(id, 1, 0f);
+                e.fv("gaze_rate").set(id, 0, Systems.Slew.RATE);
+                e.fv("gaze_rate").set(id, 1, Systems.Slew.RATE);
+                e.fv("gaze_fov")[id] = Defs.BEAM_CONE;
+                e.fv("gaze_reach")[id] = d.sight;
+                e.fv("gaze_resolve")[id] = 0f;
+                e.fv("gaze_eye").set3(id, eye);
+            }
+            e.uv("etype")[id] = (byte)etype;
+            e.uv("faction")[id] = (byte)faction;
+            e.iv("owner")[id] = owner;
+            // one pool, and `hp <= 0` is the whole of "dead"; a hull with arms gets
+            // one pool more per arm, which is the only difference there is
+            e.fv("hp")[id] = hp;
+            e.fv("hpmax")[id] = hp;
+            if (arms)
+            {
+                var armv = e.fv("arm_hp");
+                var armmax = e.fv("arm_hpmax");
+                for (int k = 0; k < 2 && k < d.arms!.Length; k++)
+                {
+                    armv.set(id, k, d.arms[k] * hp_scale);
+                    armmax.set(id, k, d.arms[k] * hp_scale);
+                }
+            }
+            e.fv("armor").set(id, 0, d.dp);
+            e.fv("armor").set(id, 1, d.de);
+            // what the kill feed calls it.  A hull with `arms` is a crew - a pilot's
+            // machine carries his callsign, an AI crew draws one off the pool; a car
+            // or a man has no name and answers to its type ("APC", "INFANTRY").
+            if (name >= 0) e.uv16("name_id")[id] = (ushort)name;
+            for (int arm = 0; arm < 2; arm++)
+            {
+                int wid = ws[arm];
+                var wd = Defs.WEAPONS[wid];
+                e.uv("weapon").set(id, arm, (byte)wid);
+                e.iv("mag").set(id, arm, wd.mag);
+                e.iv("ammo").set(id, arm, wd.reserve);
+            }
+            e.uv("lane")[id] = (byte)(lane >= 0 ? lane : 255);
+            // a unit that was given a lane starts on the stretch it spawned nearest
+            // to - a car told to follow the lane from its first way point would drive
+            // back to the base before setting off
+            e.iv("path_i")[id] = path_i;
+            e.uv("ai_state")[id] = 0;
+            // a hull given a lane starts out following it (`Core/Nav.cs`): the crew
+            // below only has to say how fast
+            if (route >= 0) e.iv("nav_route")[id] = route;
+            if (etype == Defs.ETYPE_CIV)
+            {
+                e.fv("home_x")[id] = x;
+                e.fv("home_z")[id] = z;
+            }
+            init?.Invoke(id);
+        });
     }
 
     /// <summary>Fire a round: the one place a projectile archetype is decided.
@@ -488,72 +507,83 @@ public sealed class World
             throw new InvalidOperationException("a round must own first_hit_record");
         if (pooled && !comps.Contains("hp"))
             throw new InvalidOperationException("an interceptable round must own a pool");
-        int pid = e.create(comps);
-        e.fv("pos").set3(pid, pos);
-        e.fv("vel").set3(pid, vel);
-        e.uv("faction")[pid] = (byte)faction;
-        e.uv("proj_kind")[pid] = (byte)kind;
-        e.uv("proj_wid")[pid] = (byte)wid;
-        e.fv("proj_life")[pid] = life;
-        e.iv("proj_src")[pid] = src;
-        e.iv("proj_pid")[pid] = e.iv("owner").get(src, 0);
-        e.uv16("proj_name")[pid] = e.uv16("name_id").get(src, 0);
-        e.uv("proj_etype")[pid] = e.uv("etype").get(src, 0);
-        // where it left from, frozen with the credit: the hull it was fired from
-        // drives on, dies, and turns to a wreck while this round is in the air
-        e.fv("proj_origin").set3(pid, pos);
-        e.fv("proj_age")[pid] = 0f;
-        e.fv("proj_seed")[pid] = rng.random();
-        e.fv("proj_trav")[pid] = 0f;
-        e.iv("target")[pid] = target;
-        if (e.has(pid, "beam_ch")) e.uv("beam_ch")[pid] = (byte)Math.Max(0, beam);
-        // a seeker's head: its nose, the cone its own optics work in, and the reach of
-        // the shot that carried it.  A loitering munition resolves a hull by the
-        // fraction of its view it fills; a top attack only has to have one in front of
-        // it, and its reach is the shot's own lock range
-        if (e.has(pid, "gaze"))
+        // the credit and the memory are frozen here, at the muzzle, while the
+        // shooter's row is still in the state the shot was fired in; `create` only
+        // queues the writes that follow
+        int src_pid = e.iv("owner").get(src, 0);
+        ushort src_name = e.uv16("name_id").get(src, 0);
+        byte src_etype = e.uv("etype").get(src, 0);
+        float seed = rng.random();
+        bool memory = pooled && Defs.has_seeker(wd) && target >= 0 && e.is_alive(target);
+        var mem_pos = memory ? mem ?? Systems.Head.deck(this, target) : default;
+        var mem_vel = memory ? memVel ?? e.fv("vel").get3(target) : default;
+        byte beam_ch = (byte)Math.Max(0, beam);
+        return e.create(comps, pid =>
         {
-            bool drone = wd.kind == "drone";
-            float fov = drone ? Defs.DRONE_HALF_FOV : Defs.SEEKER_CONE;
-            float rate = drone ? Defs.DRONE_GAZE_RATE : Defs.SEEKER_GAZE_RATE;
-            e.fv("gaze").set(pid, 0, 0f);
-            e.fv("gaze").set(pid, 1, 0f);
-            e.fv("gaze_cmd").set(pid, 0, 0f);
-            e.fv("gaze_cmd").set(pid, 1, 0f);
-            e.fv("gaze_rate").set(pid, 0, rate);
-            e.fv("gaze_rate").set(pid, 1, rate);
-            e.fv("gaze_fov")[pid] = fov;
-            e.fv("gaze_reach")[pid] = drone ? Defs.DRONE_REACH
-                                            : Defs.lock_range(wd);
-            e.fv("gaze_resolve")[pid] = drone ? Defs.DRONE_SIGHT_AREA : 0f;
-            e.fv("gaze_eye").set3(pid, pos);
-        }
-        if (orbit is not null)
-        {
-            e.fv("orbit").set3(pid, orbit.Value);
-            e.fv("orbit_act").set3(pid, orbit.Value);
-        }
-        if (pooled)
-        {
-            e.fv("hp")[pid] = wd.aim_hp;
-            e.fv("hpmax")[pid] = wd.aim_hp;
-            e.fv("armor").set(pid, 0, wd.aim_dp);
-            e.fv("armor").set(pid, 1, wd.aim_de);
-            // the seeker leaves the launcher already knowing what it is looking
-            // at, and how fast that thing was going: from here on the round owns
-            // the lock, and its memory is what carries it through a lock cut
-            // before the first tick of flight.  `mem` / `memVel` are what the
-            // *shooter* knew - his own belief about the hull, which is the walked
-            // point when his sight had lost it (`Weapons.fire`, a pilot's
-            // `Player.belief_*`); a round with no shooter's belief to carry starts
-            // on the hull itself
-            if (Defs.has_seeker(wd) && target >= 0 && e.is_alive(target))
+            e.fv("pos").set3(pid, pos);
+            e.fv("vel").set3(pid, vel);
+            e.uv("faction")[pid] = (byte)faction;
+            e.uv("proj_kind")[pid] = (byte)kind;
+            e.uv("proj_wid")[pid] = (byte)wid;
+            e.fv("proj_life")[pid] = life;
+            e.iv("proj_src")[pid] = src;
+            e.iv("proj_pid")[pid] = src_pid;
+            e.uv16("proj_name")[pid] = src_name;
+            e.uv("proj_etype")[pid] = src_etype;
+            // where it left from, frozen with the credit: the hull it was fired from
+            // drives on, dies, and turns to a wreck while this round is in the air
+            e.fv("proj_origin").set3(pid, pos);
+            e.fv("proj_age")[pid] = 0f;
+            e.fv("proj_seed")[pid] = seed;
+            e.fv("proj_trav")[pid] = 0f;
+            e.iv("target")[pid] = target;
+            if (comps.Contains("beam_ch")) e.uv("beam_ch")[pid] = beam_ch;
+            // a seeker's head: its nose, the cone its own optics work in, and the reach of
+            // the shot that carried it.  A loitering munition resolves a hull by the
+            // fraction of its view it fills; a top attack only has to have one in front of
+            // it, and its reach is the shot's own lock range
+            if (Defs.has_seeker(wd))
             {
-                e.fv("tgt_mem").set3(pid, mem ?? Systems.Head.deck(this, target));
-                e.fv("tgt_vel").set3(pid, memVel ?? e.fv("vel").get3(target));
+                bool drone = wd.kind == "drone";
+                float fov = drone ? Defs.DRONE_HALF_FOV : Defs.SEEKER_CONE;
+                float rate = drone ? Defs.DRONE_GAZE_RATE : Defs.SEEKER_GAZE_RATE;
+                e.fv("gaze").set(pid, 0, 0f);
+                e.fv("gaze").set(pid, 1, 0f);
+                e.fv("gaze_cmd").set(pid, 0, 0f);
+                e.fv("gaze_cmd").set(pid, 1, 0f);
+                e.fv("gaze_rate").set(pid, 0, rate);
+                e.fv("gaze_rate").set(pid, 1, rate);
+                e.fv("gaze_fov")[pid] = fov;
+                e.fv("gaze_reach")[pid] = drone ? Defs.DRONE_REACH
+                                                : Defs.lock_range(wd);
+                e.fv("gaze_resolve")[pid] = drone ? Defs.DRONE_SIGHT_AREA : 0f;
+                e.fv("gaze_eye").set3(pid, pos);
             }
-        }
-        return pid;
+            if (orbit is not null)
+            {
+                e.fv("orbit").set3(pid, orbit.Value);
+                e.fv("orbit_act").set3(pid, orbit.Value);
+            }
+            if (pooled)
+            {
+                e.fv("hp")[pid] = wd.aim_hp;
+                e.fv("hpmax")[pid] = wd.aim_hp;
+                e.fv("armor").set(pid, 0, wd.aim_dp);
+                e.fv("armor").set(pid, 1, wd.aim_de);
+            }
+            // the seeker leaves the launcher already knowing what it is looking at,
+            // and how fast that thing was going: from here on the round owns the
+            // lock, and its memory is what carries it through a lock cut before the
+            // first tick of flight.  `mem` / `memVel` are what the *shooter* knew -
+            // his own belief about the hull, which is the walked point when his
+            // sight had lost it (`Weapons.fire`, a pilot's `Player.belief_*`); a
+            // round with no shooter's belief to carry starts on the hull itself
+            if (memory)
+            {
+                e.fv("tgt_mem").set3(pid, mem_pos);
+                e.fv("tgt_vel").set3(pid, mem_vel);
+            }
+        });
     }
 
     public int spawn_mech(Player player)
@@ -580,10 +610,7 @@ public sealed class World
         // a pilot's machine is nobody's crew: `crew: false` keeps it out of every
         // AI pass by construction (`Systems/AI/Support/Tags.cs`)
         int eid = spawn_unit(Defs.ETYPE_MECH, player.faction, x, z, owner: player.pid,
-                             weapons: player.loadout, crew: false);
-        ecs.fv("yaw")[eid] = yaw;
-        ecs.fv("leg_yaw")[eid] = yaw;
-        ecs.fv("sight_yaw")[eid] = yaw;
+                             weapons: player.loadout, crew: false, yaw: yaw);
         player.mech = eid;
         player.respawn = 0f;
         player.death_pos = null;     // spent: the next death is its own
@@ -614,7 +641,7 @@ public sealed class World
     {
         if (!players.TryGetValue(pid, out var pl)) return;
         players.Remove(pid);
-        if (pl.mech >= 0 && ecs.alive[pl.mech]) ecs.destroy(pl.mech);
+        if (pl.mech >= 0 && ecs.alive[pl.mech]) ecs.mark_deleted(pl.mech);
         pl.mech = -1;
     }
 
@@ -766,9 +793,6 @@ public sealed class World
         time += dt;
         tick += 1;
         this.dt = dt;                // a table built mid-tick integrates with it
-        // per-tick scratch: a system that spawns the replacement of a dead slot
-        // must not see last tick's deaths
-        ecs.destroyed.Clear();
         //
         // refile every hull under the cell it stands in before anyone queries:
         // the build is one counting sort, the systems below ask "who is near me"
@@ -776,6 +800,11 @@ public sealed class World
         // moves, and the AI has to find it to shoot it
         grid.build(ecs, "moves", "combat", "unit");
         foreach (var system in systems) system(this, dt);
+        // the one point in a tick where archetype rows move: everything the systems
+        // queued appears, everything they flagged is reaped (`Ecs/Ecs.cs`).  The
+        // snapshot below is built from that battlefield, and the next tick's systems
+        // walk a row set that no longer changes under them
+        ecs.commit();
         if (winner >= 0)
         {
             end_timer -= dt;
@@ -816,6 +845,9 @@ public sealed class World
         Systems.AI.Paths.reset();
         mode_mod.setup(this);
         register_routes();
+        // the build is setup code, not a tick: its spawns are committed here, so the
+        // grid below and the first tick both see the whole battlefield
+        ecs.commit();
         grid.build(ecs, "moves", "combat", "unit");
         foreach (var pl in players.Values)
         {

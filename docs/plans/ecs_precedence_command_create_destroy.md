@@ -1,6 +1,15 @@
 # ECS 生命周期后移：创建走命令，销毁走标记
 
-> **状态**：待执行
+> **状态**：已执行（1.49.4）
+> **落地后的两轮收紧**：（1）删除不用 id 名单，`should_be_deleted` 那一列本身就是队列，`commit`
+> 按 archetype 扫这一列；`ECS.destroyed` 一并退休，读者改用 `ecs.is_marked(eid)`。（2）创建路径
+> 每次 spawn 的分配从 2.8 KB 降到约 260 B：键改为"一个数组、就地排序去重"，archetype 字典以
+> 名数组为键（`ArrayKey` 结构比较），命令条目改 struct。
+> **落地时的偏离**：`ECS` 的两扇建场门是 `ECS.create_now` / `ECS.delete_now`（`create` /
+> `mark_deleted` 加一次 `commit`），而不是让每个建场块自己调 `commit`；`Harness/Check.cs`
+> 因此多了 `Unit` / `Round` / `Pilot` 三个"建完就地提交"的包装，107 处 `spawn_*` 改走它们。
+> `Core/World.cs` 的构造函数也调一次 `commit`（模式建场在构造里，不是 `reset_match`），
+> 否则 `world.interceptor` 这类模式夹具在第一个 tick 之前没有行。
 > **目标**：把一 tick 内的实体创建收敛为一个命令队列、把实体销毁收敛为
 > `should_be_deleted` 标记，两者在一 tick 末尾由引擎统一提交，使一 tick 之内
 > archetype 的行集不再变化。
@@ -285,8 +294,8 @@ public int spawn_mech(Player player);
 
 ## 11. 文档与版本
 
-* 这是内部重构：不新增 `docs/product/` 页面，不写 `docs/product/CHANGELOG.md` 条目，
-  不递增 `MechServer.csproj` 的版本号。
+* 不新增 `docs/product/` 页面，不写 `docs/product/CHANGELOG.md` 条目。
+* `MechServer.csproj` 的版本号按项目要求递增末位（1.49.3 → 1.49.4）。
 * `docs/dev/ecs.md` §3（工厂）、§8（生命周期）与 `AGENTS.md` 的 tick 清单随代码更新。
 * 计划文档留在 `docs/plans/`，落地后按惯例清空。
 

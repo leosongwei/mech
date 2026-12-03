@@ -92,7 +92,7 @@ public static class StuckCheck
     public static int run(int minutes, int seed = 11)
     {
         var world = new World(seed, "battle");
-        world.add_player("BOT0");                       // a pilot in the field, as the battle runs
+        Check.Pilot(world, "BOT0");                       // a pilot in the field, as the battle runs
         var e = world.ecs;
         var crews = Components.Cat(MoveColumns.names, "arm_hp", AiTags.CREW);    // the mech
         var cars = Components.Cat(MoveColumns.names, "vehicle", AiTags.CREW);    // an APC
@@ -184,7 +184,7 @@ public static class StuckCheck
         foreach (byte et in new[] { Defs.ETYPE_MECH, Defs.ETYPE_APC })
         {
             var e = world.ecs;
-            int eid = world.spawn_unit(et, Defs.FACTION_BLUE, bx, bz, crew: false);
+            int eid = Check.Unit(world, et, Defs.FACTION_BLUE, bx, bz, crew: false);
             var pos = e.fv("pos");
             var vel = e.fv("vel");
             // a push at it, as a driver would: the repair must free it where it stands,
@@ -202,7 +202,7 @@ public static class StuckCheck
                               + $"structure {was}, put down at ({x:0}, {z:0}) "
                               + $"{MathUtil.dist2d(bx, bz, x, z):0} m away, inside {now}, "
                               + $"speed {v:0.00} m/s{(ok ? "" : "   <-- not freed")}");
-            e.destroy(eid);
+            e.delete_now(eid);
             if (!ok) bad += 1;
         }
         return bad;

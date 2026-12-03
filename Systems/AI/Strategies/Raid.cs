@@ -186,21 +186,24 @@ public static class Raid
             {
                 int lane = lanes[n];
                 var (x, z) = _spawn_near(world, bx, bz, 90f, 200f);
-                int eid = world.spawn_unit(Defs.ETYPE_MECH, faction, x, z, lane: lane,
-                                           extra: _COMPS);
-                e.uv("raider")[eid] = 1;
-                e.uv("raid_party")[eid] = (byte)party;
-                e.uv("ai_goal")[eid] = NO_TOWN;
-                e.iv("path_i")[eid] = 0;
-                e.fv("raid_stuck")[eid] = 0f;
-                e.fv("raid_t")[eid] = RAID_HOLD;
-                e.uv("ai_state")[eid] = AiState.ADVANCE;
                 // the party's second hull gets its plan a beat later: two A* runs and
                 // two enemy pictures in one tick is 45 ms of a 33 ms frame, and a third
                 // of a second between two hulls getting their orders is invisible
                 // (`Systems/AI/Tasks/AiTaskRaid.cs` queues the task, `AiPlan` waits out
                 // this timer before planning it)
-                if (n > 0) e.fv("ai_plan_retry")[eid] = PLAN_GAP * n;
+                float retry = n > 0 ? PLAN_GAP * n : 0f;
+                world.spawn_unit(Defs.ETYPE_MECH, faction, x, z, lane: lane,
+                                 extra: _COMPS, init: eid =>
+                {
+                    e.uv("raider")[eid] = 1;
+                    e.uv("raid_party")[eid] = (byte)party;
+                    e.uv("ai_goal")[eid] = NO_TOWN;
+                    e.iv("path_i")[eid] = 0;
+                    e.fv("raid_stuck")[eid] = 0f;
+                    e.fv("raid_t")[eid] = RAID_HOLD;
+                    e.uv("ai_state")[eid] = AiState.ADVANCE;
+                    if (n > 0) e.fv("ai_plan_retry")[eid] = retry;
+                });
             }
         }
     }

@@ -60,7 +60,7 @@ public static class GazeCheck
         {
             int crew = Crew(world, sx, sz);
             Clean(world, crew);
-            int target = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 1500f, sz,
+            int target = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 1500f, sz,
                                           -1, crew: false);
             float t = 0f;
             while (t < 10f && e.iv("target")[crew] < 0)
@@ -76,7 +76,7 @@ public static class GazeCheck
         {
             int crew = Crew(world, sx, sz);
             Clean(world, crew);
-            int target = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx - 900f, sz,
+            int target = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx - 900f, sz,
                                           -1, crew: false);
             float t = 0f, lo = 9f, hi = -9f;
             while (t < 20f && e.iv("target")[crew] != target)
@@ -283,7 +283,7 @@ public static class GazeCheck
         {
             int crew = Crew(world, sx, sz);
             Clean(world, crew);
-            int target = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 1500f, sz,
+            int target = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 1500f, sz,
                                           -1, crew: false);
             int slot = Wheel.slot_of(0f);
             float t = 0f;
@@ -292,7 +292,7 @@ public static class GazeCheck
                 Step(world, crew); t += DT;
             }
             bool engaged = State(world, crew) == GazeState.crew_target;
-            e.destroy(target);
+            e.delete_now(target);
             // look away by hand: the wheel has to be what brings the head back
             e.fv("gaze_cmd").set(crew, 0, -MathF.PI * 0.5f);
             float after = 0f;
@@ -313,7 +313,7 @@ public static class GazeCheck
         {
             int crew = Crew(world, sx, sz);
             Clean(world, crew);
-            int target = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 1500f, sz,
+            int target = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 1500f, sz,
                                           -1, crew: false);
             float t = 0f;
             while (t < 4f && State(world, crew) != GazeState.crew_target)
@@ -432,7 +432,7 @@ public static class GazeCheck
             bool acquired = e.iv("target")[crew] == target;
             var remembered = new Vec3(e.fv("ai_tgt").get(crew, 0), e.fv("ai_tgt").get(crew, 1),
                                       e.fv("ai_tgt").get(crew, 2));
-            e.destroy(observer);
+            e.delete_now(observer);
             // nobody is looking at it any more: the row stops being *current* a report's
             // worth of ticks later, and the hull is moved 100 m once it has - the crew must
             // not take that position, because the side cannot see it (`Datalink.MEMORY`)
@@ -475,7 +475,7 @@ public static class GazeCheck
 
         // ---- foot: a man carries no wheel, and still sweeps --------------------
         {
-            int crew = world.spawn_unit(Defs.ETYPE_INF_RIFLE, Defs.FACTION_RED, sx, sz, -1,
+            int crew = Check.Unit(world, Defs.ETYPE_INF_RIFLE, Defs.FACTION_RED, sx, sz, -1,
                                         extra: new[] { AiTags.ENGAGE }, crew: true);
             Check.aim_east(world, crew);
             Clean(world, crew);
@@ -541,7 +541,7 @@ public static class GazeCheck
     {
         // unarmed on purpose: these rows are about looking, and a designator this crew
         // started shooting at is a beam that keeps getting interrupted
-        int eid = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, x, z, -1,
+        int eid = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, x, z, -1,
                                    weapons: link
                                        ? new[] { Defs.WID_NONE, Defs.WID_TOPATTACK }
                                        : new[] { Defs.WID_NONE, Defs.WID_NONE },
@@ -563,7 +563,7 @@ public static class GazeCheck
         var e = world.ecs;
         var p = e.fv("pos").get3(crew);
         float cx = MathF.Cos(bearing), cz = MathF.Sin(bearing);
-        world.spawn_round(-1, Defs.FACTION_BLUE, Defs.WID_AC30, 0,
+        Check.Round(world, -1, Defs.FACTION_BLUE, Defs.WID_AC30, 0,
                           new Vec3(p.x + cx * 60f - cz * 12f, p.y + 3f,
                                    p.z + cz * 60f + cx * 12f),
                           new Vec3(-cx * 900f, 0f, -cz * 900f), 2f, -1);
@@ -576,7 +576,7 @@ public static class GazeCheck
     {
         var e = world.ecs;
         var p = e.fv("pos").get3(crew);
-        int eid = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_BLUE,
+        int eid = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_BLUE,
                                    p.x + MathF.Cos(bearing) * 900f,
                                    p.z + MathF.Sin(bearing) * 900f, -1, crew: false);
         Lay(world, eid, crew);
@@ -613,7 +613,7 @@ public static class GazeCheck
     private static int Hull(World world, int crew, float bearing, float distance)
     {
         var p = world.ecs.fv("pos").get3(crew);
-        return world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE,
+        return Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE,
                                 p.x + MathF.Cos(bearing) * distance,
                                 p.z + MathF.Sin(bearing) * distance, -1,
                                 weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
@@ -638,7 +638,7 @@ public static class GazeCheck
         int target = Hull(world, crew, bearing, distance);
         var tp = e.fv("pos").get3(target);
         float cx = MathF.Cos(bearing), cz = MathF.Sin(bearing);
-        int observer = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED,
+        int observer = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED,
                                         tp.x - cz * 100f, tp.z + cx * 100f, -1,
                                         weapons: new[] { Defs.WID_NONE, Defs.WID_NONE },
                                         crew: false);
@@ -655,7 +655,7 @@ public static class GazeCheck
     private static int Puff(World world, Vec3 at, float radius)
     {
         var e = world.ecs;
-        int sid = e.create(Components.PUFF_COMPS);
+        int sid = e.create_now(Components.PUFF_COMPS);
         e.fv("pos").set3(sid, at);
         e.fv("smoke_r").set3(sid, radius, radius * 1.1f, radius);
         e.fv("smoke_t")[sid] = Defs.SMOKE_LIFE;
@@ -671,12 +671,12 @@ public static class GazeCheck
         foreach (int id in e.query())
         {
             if (Array.IndexOf(keep, id) >= 0) continue;
-            if (e.has(id, "smoke")) { e.destroy(id); continue; }
+            if (e.has(id, "smoke")) { e.delete_now(id); continue; }
             if (!e.has(id, "etype")) continue;
             if (e.uv("etype")[id] == Defs.ETYPE_BASE) continue;
-            e.destroy(id);
+            e.delete_now(id);
         }
-        foreach (int id in world.projectiles()) e.destroy(id);
+        foreach (int id in world.projectiles()) e.delete_now(id);
     }
 
     /// <summary>Open, flat ground with 1.6 km of clear line along +x, -x, +z and -z: a

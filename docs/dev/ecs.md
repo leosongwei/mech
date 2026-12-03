@@ -5,7 +5,7 @@
 > 身份是组件、一个 `pos` 一个 `vel`、访问顺序不属于仿真）。
 > **代码**：`Ecs/Ecs.cs`、`Ecs/Components.cs`、`Core/World.cs`（工厂）、`Core/Grid.cs`、
 > `Core/Rng.cs`、`Modes/Mode.cs`、`Modes/Modes.cs`、`Systems/Datalink.cs`
-> **核对**：1.45.0 / 2026-11-25
+> **核对**：1.49.4 / 2026-12-04
 
 玩家能看见的规则与数值不在这里：单位、武器、伤害、移动、视线各有一页（见 §12）。
 
@@ -20,8 +20,9 @@
 | `row` | 实体在它自己 archetype 里的行号 | `a.f("pos")[row * 3 + 0..2]` |
 
 `eid` 不再是存储地址：`ECS._arch[eid]` / `ECS._row[eid]` 把它翻成 (archetype, row)，
-`swap_remove` 会改 `row`，而 `eid` 在实体活着期间不变，实体死后也不会被发给别人（§8）。
-**拿到的 `row` 只在这一次访问里有效**——同一 tick 里销毁了一个实体，别人的 `row` 可能就变了。
+`eid` 在实体活着期间不变，实体死后也不会被发给别人（§8）。
+**一 tick 之内 `row` 不动**：行的搬动（`swap_remove`）只发生在 tick 末尾的 `commit`，
+所以一套 `Group` / `Columns` 的缓冲与行集在整 tick 内有效。
 
 ## 2. 存储形状
 
@@ -46,8 +47,11 @@ public sealed class Archetype {
 
 ## 3. 组件集就是类型
 
-`ECS.create(comps)` 是**唯一**决定组件集的地方：名字去重排序成 `key`，同一个 `key` 命中同一个
-archetype（`_by_key`）。没有 `add_component` / `remove_component`，也故意不做。
+`ECS.create(comps, init)` 是**唯一**决定组件集的地方：名字去重排序成 `key`，同一个 `key` 命中
+同一个 archetype（`_by_key`）。没有 `add_component` / `remove_component`，也故意不做。
+
+每个实体都额外带着引擎自己的 `should_be_deleted`（`ECS.FLAG`，U8）：`create` 把它追加进每个
+组件集，没有任何工厂声明它。它是 `mark_deleted` 与 `commit` 之间的标记位（§8）。
 
 * 状态转换因此是**另一个实体**：烟幕罐爆开是 `Smoke.cs` 销毁 `CANISTER_COMPS` 的实体、建一个
   `PUFF_COMPS` 的实体；子弹是 `PROJ_COMPS`，能被打的导弹是 `MISSILE_COMPS`（多一个血量池），
@@ -157,8 +161,26 @@ if (d.tags.Contains("moves") && !comps.Contains("vel_cmd")) throw ... "a mover m
 
 ## 8. 生命周期与 id 的单调分配
 
-`destroy(eid)`：`swap_remove` 掉那一行、修被搬动者的 `_row`、`alive[eid] = false`、并追加进
-`ECS.destroyed`。
+生命周期是一对队列，提交点在 tick 末尾：
+
+| 门 | 作用 | 提交后 |
+| --- | --- | --- |
+| `create(comps, init)` | 铸造 id、入队一次创建；`init` 在提交时写这一行 | 实体出现，`alive[eid] = true` |
+| `mark_deleted(eid)` | 置 `should_be_deleted`，入队一次删除 | 行被 `swap_remove`，`alive[eid] = false` |
+| `commit()` | 先扫删除，再按入队顺序落创建 | tick 内唯一搬行的地方 |
+| `create_now` / `delete_now` | `create` / `mark_deleted` 加一次 `commit` | 建场代码用（`Harness/`、模式建场） |
+
+* `create` 返回的 id 是**预留 id**：id 已经铸造，可以存进组件、`Player.mech`、`world.links`，
+  但行还不存在——`is_alive` 为 false，查询看不到它，`View.set` 会抛异常。写这一行只有一个地方：
+  命令的 `init`，它在实体已 `alive` 之后执行，抽随机数、查 `query` 或建实体都不属于它。
+* `mark_deleted` 之后实体**仍然活着**，本 tick 余下的遍历照样看得到它、照样结算它；重复结算属于
+  接受的代价。不允许结算两次的地方各自带着自己的记录（弹体命中是 `first_hit_record`，死亡只在
+  `Mortality` 每 tick 判一次），标记位不是读者的义务。`mark_deleted` 幂等。
+* 提交点只有两个：`World.update` 的最后一条语句，以及建场代码（`World` 构造、`reset_match`、
+  `harness` 场景）自己调一次。系统内部不调 `commit`。
+* `World.update` 末尾的 `commit` 也是快照的时点：客户端看到的是提交后的战场。
+
+其余不变量：
 
 * **id 由计数器铸造，绝不重复发放**：`_alloc()` 返回 `_high` 并自增。所以"我刚销毁的那个
   尸体 id"永远是死的，指针与句柄只可能失效、不可能改指别的东西。
@@ -166,8 +188,10 @@ if (d.tags.Contains("moves") && !comps.Contains("vel_cmd")) throw ... "a mover m
   `ecs = new ECS()` 并重新 `Components.register`，于是下一局的 id 从 0 重新开始（
   `Core/World.cs`）。一并清掉的是所有按 id 键、跨 tick 活着的表：`world.links` 的行、
   `world.scan_*`、`world.suppress`、`Systems/AI/Nav/Paths.reset()`。
-* `destroyed` 是给系统看的一 tick 内的名单；`World.update` 开头 `destroyed.Clear()`，所以系统重建
-  某个死槽的替代品时不会读到上一 tick 的死亡。
+* 判死的集合就是 `should_be_deleted` 那一列本身，没有第二张名单要跟它对齐；`commit` 按
+  archetype 扫这一列（每行一次字节读），把置位的行为 `swap_remove` 掉。想知道某个实体是否
+  "本 tick 已判死、行还在"，读 `ecs.is_marked(eid)`——`Blasts._burst` 用它剔除"被本 tick 早些
+  时候落下的弹判死、但仍留在球表里"的壳体。
 * `ecs.stamps(size)` + `ecs.stamp_gen()` 是给需要"本 tick 访问过"集合的系统用的暂存区。
 * 线上的 id 也是 32 位（[net.md](../product/systems/net.md) §1.3）：一局之内不回收，一局里
   出生的实体越多 id 越长，重开一局才归零。

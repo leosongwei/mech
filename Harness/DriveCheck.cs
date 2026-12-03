@@ -181,7 +181,7 @@ public static class DriveCheck
         Console.WriteLine($"{name,-14} {deg,5:0}   {want,7:0.00} {speed,9:0.00} "
                           + $"{speed * 3.6f,8:0} {Clock(t100),6} {Clock(tfull),8}"
                           + (ok ? "" : "   <-- off"));
-        world.ecs.destroy(eid);
+        world.ecs.delete_now(eid);
         return ok ? 0 : 1;
     }
 
@@ -210,7 +210,7 @@ public static class DriveCheck
         bool ok = d < want && d > 0.5f * want;
         Console.WriteLine($"{"brake",-14} {"",5}   {"",7} run out from 180 km/h: {d:0.0} m in "
                           + $"{t:0.00} s (brake alone {want:0.0} m){(ok ? "" : "   <-- off")}");
-        world.ecs.destroy(eid);
+        world.ecs.delete_now(eid);
         return ok ? 0 : 1;
     }
 
@@ -221,7 +221,7 @@ public static class DriveCheck
         bool ok = MathF.Abs(speed - CRUISE) < 0.6f;
         Console.WriteLine($"{"cruise",-14} {"",5}   {"",7} asked {CRUISE:0} m/s, held {speed:0.00} m/s"
                           + (ok ? "" : "   <-- off"));
-        world.ecs.destroy(eid);
+        world.ecs.delete_now(eid);
         return ok ? 0 : 1;
     }
 
@@ -241,7 +241,7 @@ public static class DriveCheck
     private static int turn(World world, string name, float x, float z, float v0)
     {
         float top = Defs.UNIT_DEFS[Defs.ETYPE_MECH].speed;
-        var eid = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_BLUE, x, z, crew: false);
+        var eid = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_BLUE, x, z, crew: false);
         var cmd = world.ecs.fv("vel_cmd");
         var vel = world.ecs.fv("vel");
         float t = 0f;
@@ -277,7 +277,7 @@ public static class DriveCheck
                           + $"(law {want_half:0.00}), square in {square:0.0} s "
                           + $"(law {want_square:0.0}), speed {entry * 3.6f:0} -> {outv * 3.6f:0} km/h"
                           + (ok ? "" : "   <-- off"));
-        world.ecs.destroy(eid);
+        world.ecs.delete_now(eid);
         return ok ? 0 : 1;
     }
 
@@ -342,7 +342,7 @@ public static class DriveCheck
         Console.WriteLine($"{name,-14} {deg,5:0}   stopped from {speed * 3.6f:0} km/h in {t:0.0} s, "
                           + $"then 10 s parked: moved {drift:0.00} m, height {drop:+0.00;-0.00} m"
                           + (ok ? "" : "   <-- it slid"));
-        world.ecs.destroy(eid);
+        world.ecs.delete_now(eid);
         return ok ? 0 : 1;
     }
 
@@ -358,7 +358,7 @@ public static class DriveCheck
         World world, float x, float z, float dir, bool full, float seconds)
     {
         float top = Defs.UNIT_DEFS[Defs.ETYPE_MECH].speed;
-        var eid = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_BLUE, x, z, crew: false);
+        var eid = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_BLUE, x, z, crew: false);
         var cmd = world.ecs.fv("vel_cmd");
         var vel = world.ecs.fv("vel");
         float t = 0f, speed = 0f, t100 = -1f, tfull = -1f;
@@ -392,7 +392,7 @@ public static class DriveCheck
     private static void sweep(World world, int eid)
     {
         foreach (int id in world.units())
-            if (id != eid) world.ecs.destroy(id);
+            if (id != eid) world.ecs.delete_now(id);
     }
 
     private static string Clock(float t) => t <= 0f ? "-" : $"{t:0.0}s";

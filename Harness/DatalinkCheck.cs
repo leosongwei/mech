@@ -16,11 +16,11 @@ public static class DatalinkCheck
         var e = world.ecs;
         Clean(world);
         var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
-        int observer = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+        int observer = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
                                         weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
-        int target = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 500f, sz,
+        int target = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 500f, sz,
                                       weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
-        int foot = world.spawn_unit(Defs.ETYPE_INF_RIFLE, Defs.FACTION_BLUE, sx + 520f, sz + 20f,
+        int foot = Check.Unit(world, Defs.ETYPE_INF_RIFLE, Defs.FACTION_BLUE, sx + 520f, sz + 20f,
                                     crew: false);
         int bad = 0;
         Console.WriteLine("datalink: shared vehicle observation and faction-filtered snapshots");
@@ -47,26 +47,26 @@ public static class DatalinkCheck
         for (int t = 0; t < (int)(Datalink.CURRENT * 30f) + 2; t++) world.update(DT);
         bool outside = !Datalink.known(world, Defs.FACTION_RED, target);
         Aim(world, observer, target);
-        int far = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 4100f, sz,
+        int far = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 4100f, sz,
                                    weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
         world.update(DT);
         bool beyond = !Datalink.known(world, Defs.FACTION_RED, far);
         e.fv("pos").set3(far, sx + 3900f, e.fv("pos").get3(far).y, sz);
         world.update(DT);
         bool within = Datalink.known(world, Defs.FACTION_RED, target);
-        e.destroy(far);
+        e.delete_now(far);
         Line("cone-range", $"outside 80 deg {outside}, beyond 4 km {beyond}, inside {within}",
              outside && beyond && within, ref bad);
 
         var tp = e.fv("pos").get3(target);
-        int second = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_RED, tp.x + 100f, tp.z,
+        int second = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_RED, tp.x + 100f, tp.z,
                                       weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
         Aim(world, second, target);
         var eye = Weapons.aim_of(world, observer).Item1;
         var body = new Vec3(tp.x, tp.y + Defs.UNIT_DEFS[Defs.ETYPE_APC].height * 0.5f, tp.z);
         var mid = new Vec3((eye.x + body.x) * 0.5f, (eye.y + body.y) * 0.5f,
                            (eye.z + body.z) * 0.5f);
-        int puff = e.create(Components.PUFF_COMPS);
+        int puff = e.create_now(Components.PUFF_COMPS);
         e.fv("pos").set3(puff, mid);
         e.fv("smoke_r").set3(puff, Defs.SMOKE_FLAT[0], Defs.SMOKE_FLAT[0], Defs.SMOKE_FLAT[0]);
         e.fv("smoke_t")[puff] = Defs.SMOKE_LIFE;
@@ -74,7 +74,7 @@ public static class DatalinkCheck
         world.update(DT);
         bool union = Sight.why(world, eye, body) == "smoke"
                      && Datalink.known(world, Defs.FACTION_RED, target);
-        e.destroy(second);
+        e.delete_now(second);
         // a contact is current for a report's worth of ticks after the last look and then
         // stops being current, while the row itself stays remembered for `MEMORY` seconds
         int stale_after = 0;
@@ -103,7 +103,7 @@ public static class DatalinkCheck
                        + $"infantry contact {!no_people}, ordinary infantry row {soft_row}",
              no_row && stale_contact && no_people && soft_row, ref bad);
 
-        e.destroy(puff);
+        e.delete_now(puff);
         world.update(DT);
         byte[] shown = Netcode.snapshot_bytes(world, view);
         int row = FindUnit(shown, target);
@@ -113,7 +113,7 @@ public static class DatalinkCheck
         Line("restore", $"row {row >= 0}, link bit {linked_row}, minimap current"
                         + $" {linked_contact}", linked_row && linked_contact, ref bad);
 
-        int friendly = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_RED, tp.x + 80f, tp.z + 80f,
+        int friendly = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_RED, tp.x + 80f, tp.z + 80f,
                                         weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
         world.update(DT);
         byte[] allies = Netcode.snapshot_bytes(world, view);
@@ -124,7 +124,7 @@ public static class DatalinkCheck
         // a round on the link is a round somebody's radar has *placed*, so it has to
         // be closing: `d^2 <= K * v_closing` is zero for a crossing one, however
         // plainly a crew can see it
-        int missile = world.spawn_round(-1, Defs.FACTION_BLUE, Defs.WID_SACLOS, 2,
+        int missile = Check.Round(world, -1, Defs.FACTION_BLUE, Defs.WID_SACLOS, 2,
                                         new Vec3(tp.x + 200f, tp.y + 100f, tp.z),
                                         new Vec3(-200f, 0f, 0f), 5f, -1);
         world.update(DT);
@@ -138,12 +138,12 @@ public static class DatalinkCheck
         // the rule bites hardest: 41.7 m/s is a slow echo, so a mech's radar places
         // it only inside ~360 m - and only while it is closing.  Two of them, one
         // flying at the observer and one away from him.
-        int loiter = world.spawn_round(-1, Defs.FACTION_BLUE, Defs.WID_LOITER,
+        int loiter = Check.Round(world, -1, Defs.FACTION_BLUE, Defs.WID_LOITER,
                                        Defs.PROJ_DRONE,
                                        new Vec3(tp.x - 350f, tp.y + 200f, tp.z),
                                        new Vec3(-41.7f, 0f, 0f), 300f, -1,
                                        orbit: new Vec3(tp.x + 4000f, 0f, tp.z));
-        int away = world.spawn_round(-1, Defs.FACTION_BLUE, Defs.WID_LOITER,
+        int away = Check.Round(world, -1, Defs.FACTION_BLUE, Defs.WID_LOITER,
                                      Defs.PROJ_DRONE,
                                      new Vec3(tp.x - 200f, tp.y + 200f, tp.z),
                                      new Vec3(41.7f, 0f, 0f), 300f, -1,
@@ -160,11 +160,11 @@ public static class DatalinkCheck
         // the rocket pod's rounds are on the same footing: they carry an airframe and
         // a motor like the three guided ones, so a receiver places them and the side
         // shares them - a rocket closing at 300 m/s is a loud echo
-        int rocket = world.spawn_round(-1, Defs.FACTION_BLUE, Defs.WID_ROCKET,
+        int rocket = Check.Round(world, -1, Defs.FACTION_BLUE, Defs.WID_ROCKET,
                                        Defs.PROJ_ROCKET,
                                        new Vec3(tp.x - 400f, tp.y + 60f, tp.z),
                                        new Vec3(-300f, 0f, 0f), 16.4f, -1);
-        int rocketAway = world.spawn_round(-1, Defs.FACTION_BLUE, Defs.WID_ROCKET,
+        int rocketAway = Check.Round(world, -1, Defs.FACTION_BLUE, Defs.WID_ROCKET,
                                            Defs.PROJ_ROCKET,
                                            new Vec3(tp.x - 400f, tp.y - 60f, tp.z),
                                            new Vec3(300f, 0f, 0f), 16.4f, -1);
@@ -197,16 +197,16 @@ public static class DatalinkCheck
         var e = world.ecs;
         Clean(world);
         var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
-        var pl = world.add_player("LINK-PILOT");
+        var pl = Check.Pilot(world, "LINK-PILOT");
         e.fv("pos").set3(pl.mech, sx, e.fv("pos").get3(pl.mech).y, sz);
-        int target = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 700f, sz,
+        int target = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 700f, sz,
                                       weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
         var tp = e.fv("pos").get3(target);
         var body = new Vec3(tp.x, tp.y + 1.4f, tp.z);
         var eye = Weapons.aim_of(world, pl.mech).Item1;
         var mid = new Vec3((eye.x + body.x) * 0.5f, (eye.y + body.y) * 0.5f,
                            (eye.z + body.z) * 0.5f);
-        int puff = e.create(Components.PUFF_COMPS);
+        int puff = e.create_now(Components.PUFF_COMPS);
         e.fv("pos").set3(puff, mid);
         e.fv("smoke_r").set3(puff, Defs.SMOKE_FLAT[0], Defs.SMOKE_FLAT[0], Defs.SMOKE_FLAT[0]);
         e.fv("smoke_t")[puff] = Defs.SMOKE_LIFE;
@@ -216,7 +216,7 @@ public static class DatalinkCheck
         pl.in_pitch = e.fv("sight_pitch")[pl.mech];
         world.update(DT);
         bool blind = pl.lock_target < 0;
-        int link_observer = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_RED, tp.x + 100f, tp.z,
+        int link_observer = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_RED, tp.x + 100f, tp.z,
                                              weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
         Aim(world, link_observer, target);
         pl.zoom = 20f;                  // detection uses the 80-degree sight cone, not the optic FOV
@@ -245,7 +245,7 @@ public static class DatalinkCheck
         Line("link-saclos", $"round {saclos}, track ok {beam_ok}, physically lit {beam_lit}",
              saclos && beam_ok && !beam_lit, ref bad);
 
-        foreach (int id in world.projectiles()) e.destroy(id);
+        foreach (int id in world.projectiles()) e.delete_now(id);
         Beams.free_all(world, pl.mech);
         pl.lock_target = -1;
         hull.u8("weapon")[row * 2 + 1] = (byte)Defs.WID_TOPATTACK;
@@ -308,21 +308,21 @@ public static class DatalinkCheck
         Clean(world);
         var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
         var wd = Defs.WEAPONS[Defs.WID_TOPATTACK];
-        int shooter = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+        int shooter = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
                                        weapons: new[] { Defs.WID_TOPATTACK, Defs.WID_TOPATTACK },
                                        crew: false);
         // two hulls 40 m apart, and a screen the shooter cannot see past
-        int hullA = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 900f, sz,
+        int hullA = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 900f, sz,
                                      weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
-        int hullB = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 900f, sz + 40f,
+        int hullB = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 900f, sz + 40f,
                                      weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
         // ...and one red observer beside them keeping both contacts current
-        int observer = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx + 1200f,
+        int observer = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, sx + 1200f,
                                         sz + 20f, weapons: new[] { Defs.WID_NONE, Defs.WID_NONE },
                                         crew: false);
         var eye0 = Weapons.aim_of(world, shooter).Item1;
         var at = e.fv("pos").get3(hullA);
-        int puff = e.create(Components.PUFF_COMPS);
+        int puff = e.create_now(Components.PUFF_COMPS);
         e.fv("pos").set3(puff, new Vec3(eye0.x + 400f,
                                         (eye0.y + at.y) * 0.5f, sz));
         e.fv("smoke_r").set3(puff, Defs.SMOKE_FLAT[0], Defs.SMOKE_FLAT[0], Defs.SMOKE_FLAT[0]);
@@ -343,6 +343,7 @@ public static class DatalinkCheck
             Aim(world, shooter, tell[k]);
             var had = new HashSet<int>(world.projectiles());
             Weapons.fire(world, shooter, k, Defs.WID_TOPATTACK, wd, tell[k]);
+            e.commit();          // the scene reads the round back on this tick
             e.iv("mag").set(shooter, k, wd.mag);
             rounds[k] = -1;
             foreach (int id in world.projectiles())
@@ -382,24 +383,24 @@ public static class DatalinkCheck
         var e = world.ecs;
         Clean(world);
         var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
-        int crew = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+        int crew = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
                                     weapons: new[] { Defs.WID_MG127, Defs.WID_TOPATTACK },
                                     extra: new[] { AiTags.ENGAGE }, crew: true);
         Check.aim_east(world, crew);
-        int target = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 700f, sz,
+        int target = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 700f, sz,
                                       weapons: new[] { Defs.WID_NONE, Defs.WID_NONE },
                                       crew: false);
         var tp = e.fv("pos").get3(target);
         var body = new Vec3(tp.x, tp.y + Defs.UNIT_DEFS[Defs.ETYPE_APC].height * 0.6f, tp.z);
         var eye = Weapons.aim_of(world, crew).Item1;
-        int puff = e.create(Components.PUFF_COMPS);
+        int puff = e.create_now(Components.PUFF_COMPS);
         e.fv("pos").set3(puff, new Vec3((eye.x + body.x) * 0.5f, (eye.y + body.y) * 0.5f,
                                         (eye.z + body.z) * 0.5f));
         e.fv("smoke_r").set3(puff, Defs.SMOKE_FLAT[0], Defs.SMOKE_FLAT[0], Defs.SMOKE_FLAT[0]);
         e.fv("smoke_s")[puff] = 1f;
         // one red top attack already in the air, above the hull and looking down at it:
         // the only eye on this hull in the whole world
-        int round = world.spawn_round(
+        int round = Check.Round(world, 
             -1, Defs.FACTION_RED, Defs.WID_TOPATTACK, Defs.PROJ_TOP,
             new Vec3(tp.x, tp.y + 600f, tp.z), new Vec3(0f, 0f, 120f),
             Defs.WEAPONS[Defs.WID_TOPATTACK].life, target,
@@ -422,8 +423,8 @@ public static class DatalinkCheck
         }
         // the fade is measured with the crew gone too: by now it has taken the contact
         // and sent a round of its own, which is another eye on the same hull
-        e.destroy(crew);
-        foreach (int pid in world.projectiles()) e.destroy(pid);
+        e.delete_now(crew);
+        foreach (int pid in world.projectiles()) e.delete_now(pid);
         for (int t = 0; t < (int)(0.5f / DT); t++)
         {
             e.fv("smoke_t")[puff] = Defs.SMOKE_LIFE;
@@ -455,11 +456,11 @@ public static class DatalinkCheck
         var e = world.ecs;
         Clean(world);
         var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
-        int observer = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+        int observer = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
                                         weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
-        int hullA = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 800f, sz,
+        int hullA = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 800f, sz,
                                      weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
-        int hullB = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 900f, sz + 300f,
+        int hullB = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 900f, sz + 300f,
                                      weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
         Aim(world, observer, hullA);
         // 400 m and 500 m from A, 1200 m from A and 1300 m from B, 300 m from B, and one
@@ -498,7 +499,7 @@ public static class DatalinkCheck
         var e = world.ecs;
         var p = new Vec3(x, world.terrain.height_at(x, z) + Defs.DRONE_AGL, z);
         var o = e.fv("pos").get3(no_one);
-        return world.spawn_round(-1, Defs.FACTION_RED, Defs.WID_LOITER, Defs.PROJ_DRONE,
+        return Check.Round(world, -1, Defs.FACTION_RED, Defs.WID_LOITER, Defs.PROJ_DRONE,
                                  p, new Vec3(Defs.DRONE_CRUISE, 0f, 0f),
                                  Defs.WEAPONS[Defs.WID_LOITER].life, -1,
                                  orbit: new Vec3(o.x, 0f, o.z));
@@ -523,9 +524,9 @@ public static class DatalinkCheck
         var e = world.ecs;
         Clean(world);
         var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
-        int observer = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+        int observer = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
                                         weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
-        int target = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 800f, sz,
+        int target = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 800f, sz,
                                       weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
         var tp0 = e.fv("pos").get3(target);
         Aim(world, observer, target);
@@ -553,7 +554,7 @@ public static class DatalinkCheck
         // entity's live position.  The two rounds that were just sent are taken out first,
         // or their own optics would keep the contact current.
         var view = new Netcode.SnapshotView { faction = Defs.FACTION_RED, x = tp0.x, z = tp0.z };
-        foreach (int pid in sent) e.destroy(pid);
+        foreach (int pid in sent) e.delete_now(pid);
         for (int t = 0; t < (int)(Datalink.CURRENT * 30f) + 2; t++) world.update(DT);
         byte[] contacts = Netcode.contacts_bytes(world, Defs.FACTION_RED);
         bool on_map = HasContact(contacts, Defs.ETYPE_APC, Defs.FACTION_BLUE, stale: true);
@@ -581,7 +582,7 @@ public static class DatalinkCheck
         {
             var p = new Vec3(tp0.x + 700f, world.terrain.height_at(tp0.x + 700f, tp0.z + k * 60f)
                              + Defs.DRONE_AGL, tp0.z + k * 60f);
-            old.Add(world.spawn_round(-1, Defs.FACTION_RED, Defs.WID_LOITER, Defs.PROJ_DRONE,
+            old.Add(Check.Round(world, -1, Defs.FACTION_RED, Defs.WID_LOITER, Defs.PROJ_DRONE,
                                       p, new Vec3(Defs.DRONE_CRUISE, 0f, 0f),
                                       Defs.WEAPONS[Defs.WID_LOITER].life, target,
                                       mem: Head.deck(world, target), memVel: Vec3.zero,
@@ -628,9 +629,9 @@ public static class DatalinkCheck
         var e = world.ecs;
         Clean(world);
         var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
-        int observer = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+        int observer = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
                                         weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
-        int hull = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 700f, sz,
+        int hull = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 700f, sz,
                                     weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
         Aim(world, observer, hull);
         world.update(DT);
@@ -651,7 +652,7 @@ public static class DatalinkCheck
                          && !Datalink.known(world, Defs.FACTION_RED, hull);
         bool no_contact = !HasContact(Netcode.contacts_bytes(world, Defs.FACTION_RED),
                                       Defs.ETYPE_APC, Defs.FACTION_BLUE, stale: null);
-        int next = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx - 900f, sz,
+        int next = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx - 900f, sz,
                                     weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
         world.update(DT);
         bool new_id = next != hull && e.is_alive(next);
@@ -680,9 +681,9 @@ public static class DatalinkCheck
         var e = world.ecs;
         Clean(world);
         var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
-        int observer = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+        int observer = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
                                         weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
-        int hull = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 700f, sz,
+        int hull = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 700f, sz,
                                     weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
         Aim(world, observer, hull);
         world.update(DT);
@@ -690,7 +691,7 @@ public static class DatalinkCheck
         world.reset_match();
         bool fresh = !ReferenceEquals(world.ecs, e);
         bool old_id_dead = !world.ecs.is_alive(hull);
-        int next = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 700f, sz,
+        int next = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 700f, sz,
                                     weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
         bool from_bottom = next < hull;
         world.update(DT);
@@ -721,11 +722,11 @@ public static class DatalinkCheck
         var e = world.ecs;
         Clean(world);
         var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
-        int crew = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+        int crew = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
                                     weapons: new[] { wid, other },
                                     extra: new[] { AiTags.ENGAGE }, crew: true);
         Check.aim_east(world, crew);
-        int target = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 700f, sz,
+        int target = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 700f, sz,
                                       weapons: new[] { Defs.WID_NONE, Defs.WID_NONE },
                                       crew: false);
         var tp = e.fv("pos").get3(target);
@@ -733,13 +734,13 @@ public static class DatalinkCheck
         int observer = -1, puff = -1;
         if (screened)
         {
-            observer = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, tp.x, tp.z + 100f,
+            observer = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, tp.x, tp.z + 100f,
                                         weapons: new[] { Defs.WID_NONE, Defs.WID_NONE },
                                         crew: false);
             var eye = Weapons.aim_of(world, crew).Item1;
             var mid = new Vec3((eye.x + body.x) * 0.5f, (eye.y + body.y) * 0.5f,
                                (eye.z + body.z) * 0.5f);
-            puff = e.create(Components.PUFF_COMPS);
+            puff = e.create_now(Components.PUFF_COMPS);
             e.fv("pos").set3(puff, mid);
             e.fv("smoke_r").set3(puff, Defs.SMOKE_FLAT[0], Defs.SMOKE_FLAT[0], Defs.SMOKE_FLAT[0]);
             e.fv("smoke_s")[puff] = 1f;
@@ -854,9 +855,9 @@ public static class DatalinkCheck
         {
             if (!e.has(id, "etype")) continue;
             if (e.uv("etype")[id] == Defs.ETYPE_BASE) continue;
-            e.destroy(id);
+            e.delete_now(id);
         }
-        foreach (int id in world.projectiles()) e.destroy(id);
+        foreach (int id in world.projectiles()) e.delete_now(id);
     }
 
     private static void Line(string name, string detail, bool ok, ref int bad)

@@ -81,12 +81,14 @@ public static class Smoke
                                                               1f + Defs.SMOKE_TIME_JITTER);
             float scale = world.rng.uniform(1f - Defs.SMOKE_SIZE_JITTER,
                                             1f + Defs.SMOKE_SIZE_JITTER);
-            int cid = e.create(Components.CANISTER_COMPS);
-            pos.set3(cid, p.x, p.y + launcher_h, p.z);
-            vel.set3(cid, dx * speed, dy * speed, dz * speed);
-            smoke_t[cid] = Defs.SMOKE_RANGE / speed;     // time to pop
-            smoke_r.set3(cid, _radii(0f, scale));
-            smoke_s[cid] = scale;
+            e.create(Components.CANISTER_COMPS, cid =>
+            {
+                pos.set3(cid, p.x, p.y + launcher_h, p.z);
+                vel.set3(cid, dx * speed, dy * speed, dz * speed);
+                smoke_t[cid] = Defs.SMOKE_RANGE / speed;     // time to pop
+                smoke_r.set3(cid, _radii(0f, scale));
+                smoke_s[cid] = scale;
+            });
         }
     }
 
@@ -142,12 +144,14 @@ public static class Smoke
         // included: what is under the terrain is hidden anyway, and the puff grows
         // into it, so the screen of a low row is a dome standing on the deck rather
         // than a ball hanging over it with a gap underneath
-        e.destroy(cid);
-        int pid = e.create(Components.PUFF_COMPS);
-        e.fv("pos").set3(pid, cp);
-        e.fv("smoke_t")[pid] = Defs.SMOKE_LIFE;
-        e.fv("smoke_r").set3(pid, _radii(0f, scale));
-        e.fv("smoke_s")[pid] = scale;
+        e.mark_deleted(cid);
+        e.create(Components.PUFF_COMPS, pid =>
+        {
+            e.fv("pos").set3(pid, cp);
+            e.fv("smoke_t")[pid] = Defs.SMOKE_LIFE;
+            e.fv("smoke_r").set3(pid, _radii(0f, scale));
+            e.fv("smoke_s")[pid] = scale;
+        });
     }
 
     /// <summary>Deployed puffs burst open, creep for a while, then go away.</summary>
@@ -164,7 +168,7 @@ public static class Smoke
             t[sid] = t[sid] - dt;
             if (t[sid] <= 0f)
             {
-                e.destroy(sid);
+                e.mark_deleted(sid);
                 continue;
             }
             rad.set3(sid, _radii(Defs.SMOKE_LIFE - t[sid], scl[sid]));

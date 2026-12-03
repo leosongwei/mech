@@ -97,13 +97,13 @@ public static class DroneCheck
                     // the optics meet it at.  Twenty metres is half a second of flight
                     // and the sweep crosses a bearing every two, so six passes sample
                     // the whole cycle.
-                    world.spawn_unit(etype, Defs.FACTION_BLUE, hx + 900f + k * 20f,
+                    Check.Unit(world, etype, Defs.FACTION_BLUE, hx + 900f + k * 20f,
                                      hz + off, crew: false);
                     // the munition flies east at its cruise, over the target, and its
                     // circle is the reach further on: nothing but the search decides when it
                     // sees anything
                     var p = new Vec3(hx, world.terrain.height_at(hx, hz) + Defs.DRONE_AGL, hz);
-                    int round = world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE,
+                    int round = Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE,
                                                   p, new Vec3(Defs.DRONE_CRUISE, 0f, 0f),
                                                   WD.life, -1,
                                                   orbit: new Vec3(hx + Defs.DRONE_REACH, 0f, hz));
@@ -126,7 +126,7 @@ public static class DroneCheck
         var world = _range();
         float hx = 600f, hz = 2600f;
         var p = new Vec3(hx, world.terrain.height_at(hx, hz) + Defs.DRONE_AGL, hz);
-        int round = world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
+        int round = Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                       new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life, -1,
                                       orbit: new Vec3(hx + Defs.DRONE_REACH, 0f, hz));
         var agl = _fly(world, round, 60f, out float speed_min, out float speed_max);
@@ -141,7 +141,7 @@ public static class DroneCheck
         float hx = 2000f, hz = 2000f;
         var p = new Vec3(hx, world.terrain.height_at(hx, hz) + Defs.DRONE_AGL, hz);
         var orbit = new Vec3(hx + 400f, 0f, hz);
-        int round = world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
+        int round = Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                       new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life, -1,
                                       orbit: orbit);
         float entered = -1f;
@@ -237,7 +237,7 @@ public static class DroneCheck
     private static int _spawn(World world, float x, float z, Vec3 tell)
     {
         var p = new Vec3(x, world.terrain.height_at(x, z) + Defs.DRONE_AGL, z);
-        return world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
+        return Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                  new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life, -1,
                                  orbit: tell);
     }
@@ -280,10 +280,10 @@ public static class DroneCheck
         float hx = 2400f, hz = 900f;
         float gx = world.terrain.height_at(hx, hz);
         var p = new Vec3(hx, gx + Defs.DRONE_AGL, hz);
-        int target = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, hx + 500f, hz,
+        int target = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, hx + 500f, hz,
                                       crew: false);
         var deck = Head.deck(world, target);
-        int round = world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
+        int round = Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                       new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life,
                                       target, mem: deck, memVel: Vec3.zero,
                                       orbit: new Vec3(deck.x, 0f, deck.z));
@@ -325,10 +325,10 @@ public static class DroneCheck
         // the munition will be when it gets there (1200 m along, 800 m to the side, at
         // an APC's own speed)
         const float CROSS = 27.8f;
-        int tid = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, hx + 1200f,
+        int tid = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, hx + 1200f,
                                    hz - 800f, crew: false);
         var deck = Head.deck(world, tid);
-        int round = world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
+        int round = Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                       new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life, tid,
                                       mem: deck, memVel: Vec3.zero,
                                       orbit: new Vec3(hx + 1200f, 0f, hz));
@@ -394,14 +394,14 @@ public static class DroneCheck
                     var p = new Vec3(hx, world.terrain.height_at(hx, hz) + Defs.DRONE_AGL, hz);
                     // it crosses the line of flight `range` metres ahead, its last
                     // hundred metres of road depending on the phase
-                    int tid = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE,
+                    int tid = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE,
                                                hx + range, hz - k * 120f, crew: false);
                     // it drives itself: a carrier without a crew keeps the command the
                     // harness wrote, so its `vel` - and therefore the `tgt_vel` the
                     // seeker reads - is the real thing, not a teleport
                     e.fv("vel_cmd").set3(tid, 0f, 0f, v);
                     var deck = Head.deck(world, tid);
-                    int round = world.spawn_round(-1, Defs.FACTION_RED, WID,
+                    int round = Check.Round(world, -1, Defs.FACTION_RED, WID,
                                                   Defs.PROJ_DRONE, p,
                                                   new Vec3(Defs.DRONE_CRUISE, 0f, 0f),
                                                   WD.life, tid, mem: deck,
@@ -463,10 +463,10 @@ public static class DroneCheck
             // the hull drives across the band, 400 m off the point the munition was
             // told to circle - the ring looks ahead of the round, so anything sitting
             // *under* its own circle is never in it
-            int tid = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, hx + 600f,
+            int tid = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, hx + 600f,
                                        hz + 400f, crew: false);
             e.fv("vel_cmd").set3(tid, 0f, 0f, v);
-            int round = world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
+            int round = Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                           new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life,
                                           -1, orbit: new Vec3(hx + 600f, 0f, hz));
             float best = float.MaxValue, took = -1f, secs = -1f;
@@ -513,11 +513,11 @@ public static class DroneCheck
             var e = world.ecs;
             float hx = 900f, hz = 900f;
             var p = new Vec3(hx, world.terrain.height_at(hx, hz) + Defs.DRONE_AGL, hz);
-            int tid = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, hx + 900f, hz,
+            int tid = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, hx + 900f, hz,
                                        crew: false);
             e.fv("vel_cmd").set3(tid, 0f, 0f, 27.8f);
             var deck = Head.deck(world, tid);
-            int round = world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
+            int round = Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                           new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life,
                                           tid, mem: deck, memVel: new Vec3(0f, 0f, 27.8f),
                                           orbit: new Vec3(hx + 900f, 0f, hz));
@@ -526,7 +526,7 @@ public static class DroneCheck
             {
                 float now = t * DT;
                 if (MathF.Abs(now - killAt) < 0.5f * DT && e.is_alive(tid))
-                    e.destroy(tid);          // the hull is gone, the round is not
+                    e.delete_now(tid);          // the hull is gone, the round is not
                 var st = _state(world.ecs, round);
                 float agl = st.pos.y - world.terrain.height_at(st.pos.x, st.pos.z);
                 if (st.pos.y > 0f)
@@ -568,7 +568,7 @@ public static class DroneCheck
             }
         float hx = bx - 400f, hz = bz;
         var p = new Vec3(hx, world.terrain.height_at(hx, hz) + Defs.DRONE_AGL, hz);
-        int round = world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
+        int round = Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                       new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life, -1,
                                       orbit: new Vec3(hx + Defs.DRONE_REACH, 0f, hz));
         float lo = 1e9f, slow = 1e9f, up = 0f, hi = 0f;
@@ -611,11 +611,11 @@ public static class DroneCheck
                 float hx = 900f, hz = 900f;
                 var p = new Vec3(hx, world.terrain.height_at(hx, hz) + Defs.DRONE_AGL, hz);
                 // it comes at us, a little off the line on the later phases
-                int tid = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE,
+                int tid = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE,
                                            hx + 1400f, hz + k * 80f, crew: false);
                 e.fv("vel_cmd").set3(tid, -v, 0f, 0f);
                 var deck = Head.deck(world, tid);
-                int round = world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
+                int round = Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                               new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life,
                                               tid, mem: deck, memVel: new Vec3(-v, 0f, 0f),
                                               orbit: new Vec3(hx + 1400f, 0f, hz));
@@ -670,12 +670,12 @@ public static class DroneCheck
             float hx = 900f, hz = 900f;
             int tid = -1;
             if (locked)
-                tid = world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, hx + reach, hz,
+                tid = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, hx + reach, hz,
                                        crew: false);
             float gy = world.terrain.height_at(hx, hz);
             var dir = MathUtil.dir_from(0f, 0.73299f);      // the tube's own quadrant
             var p = new Vec3(hx, gy + 1.6f, hz);
-            int round = world.spawn_round(-1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
+            int round = Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                           new Vec3(dir.x * 20f, dir.y * 20f, dir.z * 20f),
                                           WD.life, tid,
                                           mem: locked ? Head.deck(world, tid) : null,
@@ -739,12 +739,12 @@ public static class DroneCheck
     {
         var world = _range();
         var e = world.ecs;
-        int shooter = world.spawn_unit(Defs.ETYPE_MECH, Defs.FACTION_RED, hx, hz,
+        int shooter = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, hx, hz,
                                        weapons: new[] { WID, WID }, crew: false);
         // six hulls ranked 200 m apart, in the shooter's cone
         var hulls = new List<int>();
         for (int k = 0; k < 6; k++)
-            hulls.Add(world.spawn_unit(Defs.ETYPE_APC, Defs.FACTION_BLUE, ox, oz + k * 200f,
+            hulls.Add(Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, ox, oz + k * 200f,
                                        weapons: new[] { Defs.WID_NONE, Defs.WID_NONE },
                                        crew: false));
         Check.aim_east(world, shooter);
@@ -773,6 +773,7 @@ public static class DroneCheck
             _aim(world, shooter, aim);
             var had = new HashSet<int>(world.projectiles());
             Weapons.fire(world, shooter, arm, WID, WD, aim);
+            e.commit();          // the scene reads the round back on this tick
             foreach (int pid in world.projectiles())
                 if (!had.Contains(pid))
                 {
@@ -892,7 +893,7 @@ public static class DroneCheck
         {
             var world = new World(7, "range");
             var e = world.ecs;
-            var pl = world.add_player("MUNITION");
+            var pl = Check.Pilot(world, "MUNITION");
             pl.loadout = new[] { Defs.WID_AC30, WID };
             int row = e.row_of(pl.mech);
             var hull = e.arch_of(pl.mech)!;
@@ -900,7 +901,7 @@ public static class DroneCheck
             hull.i("mag")[row * 2 + 1] = WD.mag;
 
             var mech = e.fv("pos").get3(pl.mech);
-            int tid = world.spawn_unit(Defs.ETYPE_APC, 1 - pl.faction,
+            int tid = Check.Unit(world, Defs.ETYPE_APC, 1 - pl.faction,
                                        mech.x + 900f, mech.z, crew: false);
             var tgt = e.fv("pos");
             int round = -1;
@@ -944,7 +945,7 @@ public static class DroneCheck
         {
             var world = new World(7, "range");
             var e = world.ecs;
-            var pl = world.add_player("AIMER");
+            var pl = Check.Pilot(world, "AIMER");
             pl.loadout = new[] { Defs.WID_AC30, WID };
             int row = e.row_of(pl.mech);
             var hull = e.arch_of(pl.mech)!;
@@ -991,14 +992,14 @@ public static class DroneCheck
         {
             var world = new World(7, "range");
             var e = world.ecs;
-            var pl = world.add_player("RELEASE");
+            var pl = Check.Pilot(world, "RELEASE");
             pl.loadout = new[] { Defs.WID_AC30, WID };
             int row = e.row_of(pl.mech);
             var hullA = e.arch_of(pl.mech)!;
             hullA.u8("weapon")[row * 2 + 1] = (byte)WID;
             hullA.i("mag")[row * 2 + 1] = WD.mag;
             var mech = e.fv("pos").get3(pl.mech);
-            int tid = world.spawn_unit(Defs.ETYPE_APC, 1 - pl.faction, mech.x + 700f,
+            int tid = Check.Unit(world, Defs.ETYPE_APC, 1 - pl.faction, mech.x + 700f,
                                        mech.z, crew: false);
             var tgt = e.fv("pos");
             float held = 0f, released = 0f, reheld = 0f;
@@ -1085,7 +1086,7 @@ public static class DroneCheck
             {
                 var world = _range();
                 var e = world.ecs;
-                int tid = world.spawn_unit(etype, Defs.FACTION_BLUE, 900f, 900f, crew: false);
+                int tid = Check.Unit(world, etype, Defs.FACTION_BLUE, 900f, 900f, crew: false);
                 Combat.hit(world, tid, -1, WD, new HitAttributions(-1, null, WID, -1f), dist);
                 left.Add($"{MathF.Max(0f, e.fv("hp")[tid]),4:0}");
             }
@@ -1109,7 +1110,7 @@ public static class DroneCheck
         // and the range's own dummies go too: a munition searches for whatever is
         // there, and a row that left them standing would measure the range's layout
         // instead of its own
-        foreach (int eid in world.units()) world.ecs.destroy(eid);
+        foreach (int eid in world.units()) world.ecs.delete_now(eid);
         return world;
     }
 

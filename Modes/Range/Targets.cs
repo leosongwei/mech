@@ -196,19 +196,14 @@ public sealed class Targets
         // `Defs.AI_LOADOUTS`, and this hull never fires, but a bare hull with no
         // arms would not look like the machine a pilot is practising against
         // a target is a puppet: no `ai_crew`, so no AI pass can ever reach it
-        int eid = world.spawn_unit(slot.etype, Defs.FACTION_BLUE, x, z,
-            weapons: slot.etype == Defs.ETYPE_MECH ? Defs.DEFAULT_LOADOUT : null,
-            crew: false);
-        // face the player's cross so the hulls read clearly through the sight
+        // face the player's cross so the hulls read clearly through the sight; a
+        // target is born facing it, so the heading is a spawn parameter
         var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
         float yaw = slot.role is "static" or "infantry"
                     ? MathF.Atan2(sz - z, sx - x) : _leg_yaw(slot);
-        var e = world.ecs;
-        e.fv("yaw")[eid] = yaw;
-        e.fv("leg_yaw")[eid] = yaw;
-        e.fv("turret_yaw")[eid] = yaw;
-        e.fv("sight_yaw")[eid] = yaw;
-        return eid;
+        return world.spawn_unit(slot.etype, Defs.FACTION_BLUE, x, z,
+            weapons: slot.etype == Defs.ETYPE_MECH ? Defs.DEFAULT_LOADOUT : null,
+            crew: false, yaw: yaw);
     }
 
     /// <summary>Heading of a patrol: along x or z, whichever the span runs on.</summary>

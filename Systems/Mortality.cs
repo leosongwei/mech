@@ -43,9 +43,9 @@ public static class Mortality
         foreach (var g in e.groups(HullDeathColumns.names))
         {
             var c = new HullDeathColumns(g);
-            foreach (int i in c)
+            foreach (var r in c)
             {
-                if (c.hp[i] <= 0f) _kill(world, c.ids[i]);
+                if (r.hp <= 0f) _kill(world, r.eid);
             }
         }
         // second channel: a round in the air carries health too.  Same question,
@@ -55,9 +55,9 @@ public static class Mortality
         foreach (var g in e.groups(RoundDeathColumns.names))
         {
             var c = new RoundDeathColumns(g);
-            foreach (int i in c)
+            foreach (var r in c)
             {
-                if (c.hp[i] <= 0f) _kill_round(world, c.ids[i]);
+                if (r.hp <= 0f) _kill_round(world, r.eid);
             }
         }
     }
@@ -217,7 +217,7 @@ public static class Mortality
 
 /// <summary>The hulls whose health may have run out: everything a round can hit and
 /// everything that can be damaged, which is what the `unit` tag says.</summary>
-public sealed class HullDeathColumns : Columns<int>
+public sealed class HullDeathColumns : Columns<HullDeathRow>
 {
     public float[] hp = null!;
 
@@ -229,12 +229,28 @@ public sealed class HullDeathColumns : Columns<int>
 
     protected override void bind(Group g) { hp = g.f("hp"); }
 
-    public override int row(int i) => i;
+    public override HullDeathRow row(int i) => new HullDeathRow(this, i);
+}
+
+/// <summary>One hull's own pool.  The verdict is one comparison; everything that
+/// follows a death is the system's, not the row's.</summary>
+public readonly struct HullDeathRow : IRow<HullDeathColumns>
+{
+    private readonly HullDeathColumns _c;
+    public readonly int i;
+
+    public HullDeathRow(HullDeathColumns c, int i) { _c = c; this.i = i; }
+
+    public HullDeathColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    public float hp => _c.hp[i];
 }
 
 /// <summary>...and the rounds that carry a pool of their own: a missile can be shot
 /// down, a bullet cannot.</summary>
-public sealed class RoundDeathColumns : Columns<int>
+public sealed class RoundDeathColumns : Columns<RoundDeathRow>
 {
     public float[] hp = null!;
 
@@ -246,5 +262,20 @@ public sealed class RoundDeathColumns : Columns<int>
 
     protected override void bind(Group g) { hp = g.f("hp"); }
 
-    public override int row(int i) => i;
+    public override RoundDeathRow row(int i) => new RoundDeathRow(this, i);
+}
+
+/// <summary>...and a round's own pool, which is a different death when it empties.</summary>
+public readonly struct RoundDeathRow : IRow<RoundDeathColumns>
+{
+    private readonly RoundDeathColumns _c;
+    public readonly int i;
+
+    public RoundDeathRow(RoundDeathColumns c, int i) { _c = c; this.i = i; }
+
+    public RoundDeathColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    public float hp => _c.hp[i];
 }

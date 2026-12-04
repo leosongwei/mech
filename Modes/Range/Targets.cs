@@ -327,11 +327,11 @@ public sealed class Targets
         foreach (var g in world.ecs.groups(OccupiedColumns.names))
         {
             var c = new OccupiedColumns(g);
-            foreach (int i in c)
+            foreach (var r in c)
             {
-                int k = c.etype[i];
+                int k = r.etype;
                 if (k == Defs.ETYPE_APC || k == Defs.ETYPE_DEBRIS || k == Defs.ETYPE_CORPSE)
-                    outv.Add((c.pos[i * 3], c.pos[i * 3 + 2]));
+                    outv.Add((r.pos.x, r.pos.z));
             }
         }
         return outv;
@@ -353,7 +353,7 @@ public sealed class Targets
 /// occupies, so the schema carries what the filter reads - the type, the ground point,
 /// and the hp that says whether it is still alive.
 /// </summary>
-public sealed class OccupiedColumns : Columns<int>
+public sealed class OccupiedColumns : Columns<OccupiedRow>
 {
     public byte[] etype = null!;
     public float[] hp = null!, pos = null!;
@@ -369,5 +369,23 @@ public sealed class OccupiedColumns : Columns<int>
         etype = g.u8("etype"); hp = g.f("hp"); pos = g.f("pos");
     }
 
-    public override int row(int i) => i;
+    public override OccupiedRow row(int i) => new OccupiedRow(this, i);
+}
+
+/// <summary>One entity drawn as a unit row: what it is, where it stands, and the pool
+/// that says whether it is still alive.</summary>
+public readonly struct OccupiedRow : IRow<OccupiedColumns>
+{
+    private readonly OccupiedColumns _c;
+    public readonly int i;
+
+    public OccupiedRow(OccupiedColumns c, int i) { _c = c; this.i = i; }
+
+    public OccupiedColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    public byte etype => _c.etype[i];
+    public float hp => _c.hp[i];
+    public Vec3 pos => new(_c.pos[i * 3], _c.pos[i * 3 + 1], _c.pos[i * 3 + 2]);
 }

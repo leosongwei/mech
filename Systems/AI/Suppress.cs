@@ -287,10 +287,10 @@ public static class Suppress
         foreach (var g in e.groups(BlastColumns.names))
         {
             var c = new BlastColumns(g);
-            foreach (int b in c)
+            foreach (var b in c)
             {
-                var p = new Vec3(c.pos[b * 3], c.pos[b * 3 + 1], c.pos[b * 3 + 2]);
-                byte bf = c.faction[b];
+                var p = b.pos;
+                byte bf = b.faction;
                 var (ci, cj) = grid.cell_of(p.x, p.z);
                 int bn = grid.box_into(ci, cj, (int)(HEAR * grid.inv) + 1,
                                        ref s.box_ids, ref s.box_pos);

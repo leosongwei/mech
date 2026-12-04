@@ -131,42 +131,38 @@ public static class Beams
         foreach (var g in e.groups(LauncherColumns.names))
         {
             var c = new LauncherColumns(g);
-            foreach (int i in c)
+            foreach (var r in c)
             {
-                int eid = c.ids[i];
                 // most designators hold nothing most of the time: one pass over the
                 // four ids is the whole cost of a hull that is not steering a round
-                bool any = false;
-                for (int ch = 0; ch < Defs.BEAM_CHANNELS && !any; ch++)
-                    any = c.tgt[i * Defs.BEAM_CHANNELS + ch] >= 0;
-                if (!any) continue;
-                int mine = c.faction[i];
+                if (!r.steering) continue;
+                int mine = r.faction;
                 // the sight head is the laser's aperture, and the window it can be
                 // pointed in is the pilot's own picture
-                var (eye, sy, sp) = Weapons.aim_of(world, eid);
+                var (eye, sy, sp) = Weapons.aim_of(world, r.eid);
                 var sight = MathUtil.dir_from(sy, sp);
                 float cone = Defs.BEAM_CONE;
                 for (int ch = 0; ch < Defs.BEAM_CHANNELS; ch++)
                 {
-                    int k = i * Defs.BEAM_CHANNELS + ch;
-                    int tid = c.tgt[k];
+                    int tid = r.target(ch);
                     if (tid < 0) continue;
-                    c.age[k] += dt;
+                    ref float laid = ref r.laid(ch);
+                    laid += dt;
                     if (!e.is_alive(tid) || e.uv("faction")[tid] == mine || !e.has(tid, "lockable"))
                     {
-                        free(world, eid, ch);
+                        free(world, r.eid, ch);
                         continue;
                     }
                     var body = e.fv("pos").get3(tid);
                     float h = Defs.UNIT_DEFS[e.uv("etype")[tid]].height * 0.5f;
                     var at = new Vec3(body.x, body.y + h, body.z);
                     bool known = _in_window(eye, sight, cone, at)
-                                 && Visibility.source(world, eid, tid, at) != VisibilitySource.None;
+                                 && Visibility.source(world, r.eid, tid, at) != VisibilitySource.None;
                     bool physical = _in_window(eye, sight, cone, at)
                                     && Sight.clear(world, eye, at, Sight.LOS_STEP);
                     if (known)
                     {
-                        c.sample(world, i, ch, tid, dt);
+                        r.sample(world, ch, tid, dt);
                     }
                     else
                     {
@@ -176,31 +172,31 @@ public static class Beams
                         // *lock* stays: the hull is this machine's, and a hull that
                         // comes back into the cone gets its line back the tick it is
                         // seen again
-                        float blind = c.seen[k] + dt;
-                        c.seen[k] = blind;
-                        if (blind <= Defs.BEAM_MEMORY) c.walk(i, ch, dt);
+                        ref float blind = ref r.blind(ch);
+                        blind += dt;
+                        if (blind <= Defs.BEAM_MEMORY) r.walk(ch, dt);
                     }
-                    var point = c.point_at(i, ch);
+                    var point = r.point(ch);
                     // a target that has walked out of the picture takes its line with
                     // it: the sight head cannot point where the glass does not see
                     if (!_in_window(eye, sight, cone, point))
                     {
-                        free(world, eid, ch);
+                        free(world, r.eid, ch);
                         continue;
                     }
                     // the channel is lit while the computer has something to point at:
                     // the hull itself, or a guess worth flying.  Dark after that, and
                     // still *held* - which is the difference between a lock that
                     // outlasts a screen and one that dies with it
-                    c.ok[k] = c.seen[k] <= Defs.BEAM_MEMORY ? (byte)1 : (byte)0;
+                    r.set_ok(ch, r.blind(ch) <= Defs.BEAM_MEMORY);
                     // the one byte the target's warning receiver reads: *is* this
                     // channel's laser on that hull this tick.  The line is the one the
                     // computer steers - out of the sight head at the aim point it holds
                     // - so a hull the beam leads hard enough, a screen, or a body in
                     // between all put the beam off it, and the receiver stays quiet
                     // while the channel walks on a guess
-                    c.lit[k] = physical && body_hit(world, eye, _dir(eye, point), tid, eid,
-                                                    hulls, out _) ? (byte)1 : (byte)0;
+                    r.set_lit(ch, physical && body_hit(world, eye, _dir(eye, point), tid,
+                                                       r.eid, hulls, out _));
                 }
             }
         }
@@ -378,7 +374,7 @@ public static class Beams
 /// verdicts the receiving end reads - dark, seen-age, lit.  A hull that can fire a
 /// beam rider carries all of it (`Components.BEAM_COMPS`), and a round never does.
 /// </summary>
-public sealed class LauncherColumns : Columns<int>
+public sealed class LauncherColumns : Columns<LauncherRow>
 {
     /// <summary>The archetype these rows live in: a round looks its launcher up by
     /// entity id, and this is what says whether a bound schema is the right one.</summary>
@@ -400,68 +396,6 @@ public sealed class LauncherColumns : Columns<int>
     public const int MEM_STRIDE = LANES * 3;
     public const int ACC_STRIDE = LANES * 2;
 
-    public Vec3 point_at(int i, int ch) => new(mem[i * MEM_STRIDE + ch * 3],
-                                              mem[i * MEM_STRIDE + ch * 3 + 1],
-                                              mem[i * MEM_STRIDE + ch * 3 + 2]);
-    public Vec3 tvel_at(int i, int ch) => new(mvel[i * MEM_STRIDE + ch * 3],
-                                              mvel[i * MEM_STRIDE + ch * 3 + 1],
-                                              mvel[i * MEM_STRIDE + ch * 3 + 2]);
-    public Vec3 tacc_at(int i, int ch) => new(macc[i * ACC_STRIDE + ch * 2], 0f,
-                                              macc[i * ACC_STRIDE + ch * 2 + 1]);
-
-    /// <summary>Refresh a channel's memory off the live hull: where its body is, how
-    /// fast it is going, and the pull those velocity samples imply (the same
-    /// measurement, on the same time constant, that a crew makes on its target).</summary>
-    public void sample(World world, int i, int ch, int tid, float dt)
-    {
-        var e = world.ecs;
-        int m3 = i * MEM_STRIDE + ch * 3, m2 = i * ACC_STRIDE + ch * 2;
-        var pos = e.fv("pos").get3(tid);
-        float h = Defs.UNIT_DEFS[e.uv("etype")[tid]].height * 0.5f;
-        var vel = e.fv("vel").get3(tid);
-        // the memory is a *point* plus a velocity, exactly like a missile seeker's,
-        // so an extrapolated channel and a live one are the same thing to the aim
-        mem[m3] = pos.x;
-        mem[m3 + 1] = pos.y + h;
-        mem[m3 + 2] = pos.z;
-        mvel[m3] = vel.x;
-        mvel[m3 + 1] = vel.y;
-        mvel[m3 + 2] = vel.z;
-        float px = pv[m2], pz = pv[m2 + 1];
-        if (dt > 0f)
-        {
-            float ax = (vel.x - px) / dt, az = (vel.z - pz) / dt;
-            if (ax * ax + az * az < 625f)      // 25 m/s^2 is a teleport, not a pull
-            {
-                float k = 1f - MathF.Exp(-dt / Defs.BEAM_ACCEL_TAU);
-                float ox = macc[m2], oz = macc[m2 + 1];
-                macc[m2] = ox + (ax - ox) * k;
-                macc[m2 + 1] = oz + (az - oz) * k;
-            }
-        }
-        pv[m2] = vel.x;
-        pv[m2 + 1] = vel.z;
-        seen[i * LANES + ch] = 0f;
-    }
-
-    /// <summary>Walk a blinded channel forward one tick: the point at the velocity,
-    /// the velocity at the pull it was measured making - and only for as long as that
-    /// pull is worth trusting (`FireControl.ACCEL_S`, the same second every gun in the
-    /// game leads on).  A measurement of a hull nobody can see stops being a
-    /// measurement; carried for ever it curves a memory that should be a straight
-    /// line, which is metres of error over a two-second screen.</summary>
-    public void walk(int i, int ch, float dt)
-    {
-        int m3 = i * MEM_STRIDE + ch * 3, m2 = i * ACC_STRIDE + ch * 2;
-        float trust = seen[i * LANES + ch] <= FireControl.ACCEL_S ? 1f : 0f;
-        float ax = macc[m2] * trust, az = macc[m2 + 1] * trust;
-        mem[m3] += mvel[m3] * dt;
-        mem[m3 + 1] += mvel[m3 + 1] * dt;
-        mem[m3 + 2] += mvel[m3 + 2] * dt;
-        mvel[m3] += ax * dt;
-        mvel[m3 + 2] += az * dt;
-    }
-
     public LauncherColumns(Group g) : base(g) { bind(g); }
 
     public override string[] Names => names;
@@ -476,5 +410,134 @@ public sealed class LauncherColumns : Columns<int>
         faction = g.u8("faction");
     }
 
-    public override int row(int i) => i;
+    public override LauncherRow row(int i) => new LauncherRow(this, i);
+}
+
+/// <summary>One designator: the four channels it steers, the track each holds, and the
+/// two bytes the receiving end reads.  A channel is a lane (`ch`), not a row, so the
+/// row speaks in channel indexes - which is the unit its owner thinks in.</summary>
+public readonly struct LauncherRow : IRow<LauncherColumns>
+{
+    private readonly LauncherColumns _c;
+    public readonly int i;
+
+    public LauncherRow(LauncherColumns c, int i) { _c = c; this.i = i; }
+
+    public LauncherColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    public byte faction => _c.faction[i];
+
+    /// <summary>Whether any channel holds a hull at all: false is the common case and
+    /// costs one pass over four ids.</summary>
+    public bool steering
+    {
+        get
+        {
+            for (int ch = 0; ch < LauncherColumns.LANES; ch++)
+                if (_c.tgt[i * LauncherColumns.LANES + ch] >= 0) return true;
+            return false;
+        }
+    }
+
+    /// <summary>The hull this channel is on, or -1 for a free channel.</summary>
+    public int target(int ch) => _c.tgt[i * LauncherColumns.LANES + ch];
+
+    /// <summary>s since the channel was laid: the FIFO order a fifth target displaces
+    /// by.</summary>
+    public ref float laid(int ch) => ref _c.age[i * LauncherColumns.LANES + ch];
+
+    /// <summary>s since the sight last saw the hull: past `BEAM_MEMORY` a guess is not
+    /// worth flying, and the channel goes dark while still holding the lock.</summary>
+    public ref float blind(int ch) => ref _c.seen[i * LauncherColumns.LANES + ch];
+
+    /// <summary>Whether the channel has a live beam this tick: the one verdict the
+    /// designator tells the round beyond the track.</summary>
+    public bool channel_ok(int ch) => _c.ok[i * LauncherColumns.LANES + ch] != 0;
+
+    /// <summary>The same verdict, written by the pass that tracks the channel.</summary>
+    public void set_ok(int ch, bool on) =>
+        _c.ok[i * LauncherColumns.LANES + ch] = on ? (byte)1 : (byte)0;
+
+    /// <summary>Whether the beam reaches the hull this tick: the byte the target's own
+    /// warning receiver reads.</summary>
+    public void set_lit(int ch, bool on) =>
+        _c.lit[i * LauncherColumns.LANES + ch] = on ? (byte)1 : (byte)0;
+
+    /// <summary>The aim point this channel holds, at the height of the hull's body.</summary>
+    public Vec3 point(int ch)
+    {
+        int m3 = i * LauncherColumns.MEM_STRIDE + ch * 3;
+        return new Vec3(_c.mem[m3], _c.mem[m3 + 1], _c.mem[m3 + 2]);
+    }
+
+    /// <summary>The velocity that point walks at.</summary>
+    public Vec3 tvel(int ch)
+    {
+        int m3 = i * LauncherColumns.MEM_STRIDE + ch * 3;
+        return new Vec3(_c.mvel[m3], _c.mvel[m3 + 1], _c.mvel[m3 + 2]);
+    }
+
+    /// <summary>The pull those velocity samples imply, level and yawed.</summary>
+    public Vec3 tacc(int ch)
+    {
+        int m2 = i * LauncherColumns.ACC_STRIDE + ch * 2;
+        return new Vec3(_c.macc[m2], 0f, _c.macc[m2 + 1]);
+    }
+
+    /// <summary>Refresh a channel's memory off the live hull: where its body is, how
+    /// fast it is going, and the pull those velocity samples imply (the same
+    /// measurement, on the same time constant, that a crew makes on its target).</summary>
+    public void sample(World world, int ch, int tid, float dt)
+    {
+        var e = world.ecs;
+        int m3 = i * LauncherColumns.MEM_STRIDE + ch * 3;
+        int m2 = i * LauncherColumns.ACC_STRIDE + ch * 2;
+        var pos = e.fv("pos").get3(tid);
+        float h = Defs.UNIT_DEFS[e.uv("etype")[tid]].height * 0.5f;
+        var vel = e.fv("vel").get3(tid);
+        // the memory is a *point* plus a velocity, exactly like a missile seeker's,
+        // so an extrapolated channel and a live one are the same thing to the aim
+        _c.mem[m3] = pos.x;
+        _c.mem[m3 + 1] = pos.y + h;
+        _c.mem[m3 + 2] = pos.z;
+        _c.mvel[m3] = vel.x;
+        _c.mvel[m3 + 1] = vel.y;
+        _c.mvel[m3 + 2] = vel.z;
+        float px = _c.pv[m2], pz = _c.pv[m2 + 1];
+        if (dt > 0f)
+        {
+            float ax = (vel.x - px) / dt, az = (vel.z - pz) / dt;
+            if (ax * ax + az * az < 625f)      // 25 m/s^2 is a teleport, not a pull
+            {
+                float k = 1f - MathF.Exp(-dt / Defs.BEAM_ACCEL_TAU);
+                float ox = _c.macc[m2], oz = _c.macc[m2 + 1];
+                _c.macc[m2] = ox + (ax - ox) * k;
+                _c.macc[m2 + 1] = oz + (az - oz) * k;
+            }
+        }
+        _c.pv[m2] = vel.x;
+        _c.pv[m2 + 1] = vel.z;
+        blind(ch) = 0f;
+    }
+
+    /// <summary>Walk a blinded channel forward one tick: the point at the velocity, the
+    /// velocity at the pull it was measured making - and only for as long as that pull
+    /// is worth trusting (`FireControl.ACCEL_S`, the same second every gun in the game
+    /// leads on).  A measurement of a hull nobody can see stops being a measurement;
+    /// carried for ever it curves a memory that should be a straight line, which is
+    /// metres of error over a two-second screen.</summary>
+    public void walk(int ch, float dt)
+    {
+        int m3 = i * LauncherColumns.MEM_STRIDE + ch * 3;
+        int m2 = i * LauncherColumns.ACC_STRIDE + ch * 2;
+        float trust = blind(ch) <= FireControl.ACCEL_S ? 1f : 0f;
+        float ax = _c.macc[m2] * trust, az = _c.macc[m2 + 1] * trust;
+        _c.mem[m3] += _c.mvel[m3] * dt;
+        _c.mem[m3 + 1] += _c.mvel[m3 + 1] * dt;
+        _c.mem[m3 + 2] += _c.mvel[m3 + 2] * dt;
+        _c.mvel[m3] += ax * dt;
+        _c.mvel[m3 + 2] += az * dt;
+    }
 }

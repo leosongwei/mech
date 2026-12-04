@@ -92,33 +92,33 @@ public static class Blasts
         var sph = world.sphere_table(dt);
         foreach (var c in cols)
         {
-            foreach (int i in c)
+            foreach (var r in c)
             {
-                _burst(world, c, i, sph);
-                c.t[i] -= dt;
-                if (c.t[i] <= 0f) e.mark_deleted(c.ids[i]);
+                _burst(world, r, sph);
+                r.fuse -= dt;
+                if (r.fuse <= 0f) e.mark_deleted(r.eid);
             }
         }
     }
 
     /// <summary>One burst against the whole battlefield: one reading per hull.</summary>
-    private static void _burst(World world, BlastColumns c, int i, SphereTable sph)
+    private static void _burst(World world, BlastRow r, SphereTable sph)
     {
         var e = world.ecs;
-        float ed = c.power[i * 2], er = c.power[i * 2 + 1];
+        float ed = r.ed, er = r.er;
         if (ed <= 0f) return;
         if (sph.n == 0) return;
-        var p = new Vec3(c.pos[i * 3], c.pos[i * 3 + 1], c.pos[i * 3 + 2]);
+        var p = r.pos;
         // who is named on it, with what and from how far: frozen at creation.  An
         // unnamed, unowned burst (a wreck going up) names nobody - it is not a kill
         // anyone made
-        var attrs = HitAttributions.from_blast(world, c.ids[i]);
+        var attrs = HitAttributions.from_blast(world, r.eid);
         // the burst as a weapon: area damage only, so `ad` is 0 and nothing here
         // can punch a plate
         var wd = new WeaponDef { ed = ed, er = er, ad = 0f, wid = attrs.wid };
-        int skip = c.skip[i];
-        int fac = c.faction[i];
-        bool friendly = c.friendly[i] != 0;
+        int skip = r.skip;
+        int fac = r.faction;
+        bool friendly = r.friendly;
 
         // which spheres are inside the pattern
         int m = 0;
@@ -177,7 +177,7 @@ public static class Blasts
 /// and how long it keeps burning.  Only `spawn` writes them; this pass reads them once
 /// per burst and counts the fuse down.
 /// </summary>
-public sealed class BlastColumns : Columns<int>
+public sealed class BlastColumns : Columns<BlastRow>
 {
     public float[] pos = null!, power = null!, t = null!;
     public byte[] faction = null!, friendly = null!;
@@ -200,5 +200,34 @@ public sealed class BlastColumns : Columns<int>
         skip = g.i("blast_skip");
     }
 
-    public override int row(int i) => i;
+    public override BlastRow row(int i) => new BlastRow(this, i);
+}
+
+/// <summary>One burst: where it went off, what it is worth, whose side it spares and
+/// how long it keeps burning.  Every accessor is the buffer element itself.</summary>
+public readonly struct BlastRow : IRow<BlastColumns>
+{
+    private readonly BlastColumns _c;
+    public readonly int i;
+
+    public BlastRow(BlastColumns c, int i) { _c = c; this.i = i; }
+
+    public BlastColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    public Vec3 pos => new(_c.pos[i * 3], _c.pos[i * 3 + 1], _c.pos[i * 3 + 2]);
+
+    /// <summary>Area damage at the centre, and the radius it reaches.</summary>
+    public float ed => _c.power[i * 2];
+    public float er => _c.power[i * 2 + 1];
+
+    /// <summary>s left of its life: 0 is a burst that burns for one tick.</summary>
+    public ref float fuse => ref _c.t[i];
+
+    /// <summary>The side the pattern spares; 255 is a burst nobody owns.</summary>
+    public byte faction => _c.faction[i];
+    public bool friendly => _c.friendly[i] != 0;
+    /// <summary>The one hull the pattern spares, or -1.</summary>
+    public int skip => _c.skip[i];
 }

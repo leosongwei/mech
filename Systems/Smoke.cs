@@ -111,17 +111,16 @@ public static class Smoke
         foreach (var g in e.groups(CanisterColumns.names))
         {
             var c = new CanisterColumns(g);
-            foreach (int i in c)
+            foreach (var r in c)
             {
-                c.t[i] -= dt;
-                if (c.t[i] <= 0f)
+                r.fuse -= dt;
+                if (r.fuse <= 0f)
                 {
-                    _pop(world, c.ids[i]);
+                    _pop(world, r.eid);
                     continue;
                 }
-                c.vel[i * 3 + 1] -= 9.81f * dt;
-                for (int a = 0; a < 3; a++)
-                    c.pos[i * 3 + a] += c.vel[i * 3 + a] * dt;
+                r.vel = r.vel - new Vec3(0f, 9.81f * dt, 0f);
+                r.pos = r.pos + r.vel * dt;
             }
         }
     }
@@ -159,16 +158,15 @@ public static class Smoke
         foreach (var g in e.groups(PuffColumns.names))
         {
             var c = new PuffColumns(g);
-            foreach (int i in c)
+            foreach (var r in c)
             {
-                c.t[i] -= dt;
-                if (c.t[i] <= 0f)
+                r.left -= dt;
+                if (r.left <= 0f)
                 {
-                    e.mark_deleted(c.ids[i]);
+                    e.mark_deleted(r.eid);
                     continue;
                 }
-                var r = _radii(Defs.SMOKE_LIFE - c.t[i], c.scale[i]);
-                c.r[i * 3] = r.x; c.r[i * 3 + 1] = r.y; c.r[i * 3 + 2] = r.z;
+                r.radius = _radii(Defs.SMOKE_LIFE - r.left, r.scale);
             }
         }
     }
@@ -210,7 +208,7 @@ public static class Smoke
 
 /// <summary>A canister in the air: its short ballistic hop and the fuse that ends it.
 /// `smoke_t` is the flight time left, which is why the charge pops where it does.</summary>
-public sealed class CanisterColumns : Columns<int>
+public sealed class CanisterColumns : Columns<CanisterRow>
 {
     public float[] pos = null!, vel = null!, t = null!;
 
@@ -225,13 +223,50 @@ public sealed class CanisterColumns : Columns<int>
         pos = g.f("pos"); vel = g.f("vel"); t = g.f("smoke_t");
     }
 
-    public override int row(int i) => i;
+    public override CanisterRow row(int i) => new CanisterRow(this, i);
+}
+
+/// <summary>One charge in the air: where it is, how fast it is going, and the fuse
+/// that runs out where it bursts.</summary>
+public readonly struct CanisterRow : IRow<CanisterColumns>
+{
+    private readonly CanisterColumns _c;
+    public readonly int i;
+
+    public CanisterRow(CanisterColumns c, int i) { _c = c; this.i = i; }
+
+    public CanisterColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    public Vec3 pos
+    {
+        get => new(_c.pos[i * 3], _c.pos[i * 3 + 1], _c.pos[i * 3 + 2]);
+        set
+        {
+            _c.pos[i * 3] = value.x;
+            _c.pos[i * 3 + 1] = value.y;
+            _c.pos[i * 3 + 2] = value.z;
+        }
+    }
+    public Vec3 vel
+    {
+        get => new(_c.vel[i * 3], _c.vel[i * 3 + 1], _c.vel[i * 3 + 2]);
+        set
+        {
+            _c.vel[i * 3] = value.x;
+            _c.vel[i * 3 + 1] = value.y;
+            _c.vel[i * 3 + 2] = value.z;
+        }
+    }
+    /// <summary>s of flight left: the charge pops where it runs out.</summary>
+    public ref float fuse => ref _c.t[i];
 }
 
 /// <summary>A deployed cloud: how big it has grown and how long it has left.  The
 /// three semiaxes are one value written together, every tick of its life
 /// (`Smoke._radii`).</summary>
-public sealed class PuffColumns : Columns<int>
+public sealed class PuffColumns : Columns<PuffRow>
 {
     public float[] r = null!, t = null!, scale = null!;
 
@@ -246,5 +281,35 @@ public sealed class PuffColumns : Columns<int>
         r = g.f("smoke_r"); t = g.f("smoke_t"); scale = g.f("smoke_s");
     }
 
-    public override int row(int i) => i;
+    public override PuffRow row(int i) => new PuffRow(this, i);
+}
+
+/// <summary>One deployed cloud: the three semiaxes it has grown to, how long it has
+/// left, and the scale its charge was filled with.</summary>
+public readonly struct PuffRow : IRow<PuffColumns>
+{
+    private readonly PuffColumns _c;
+    public readonly int i;
+
+    public PuffRow(PuffColumns c, int i) { _c = c; this.i = i; }
+
+    public PuffColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    /// <summary>The ellipsoid's three semiaxes, written together every tick.</summary>
+    public Vec3 radius
+    {
+        get => new(_c.r[i * 3], _c.r[i * 3 + 1], _c.r[i * 3 + 2]);
+        set
+        {
+            _c.r[i * 3] = value.x;
+            _c.r[i * 3 + 1] = value.y;
+            _c.r[i * 3 + 2] = value.z;
+        }
+    }
+    /// <summary>s of life left before the cloud is gone.</summary>
+    public ref float left => ref _c.t[i];
+    /// <summary>How full this charge was filled: the growth curve's own multiplier.</summary>
+    public float scale => _c.scale[i];
 }

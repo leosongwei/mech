@@ -62,15 +62,15 @@ public static partial class Flights
                         int shooter = r.src;
                         int ch = c.ch[r.index];
                         if (shooter >= 0 && ch < Defs.BEAM_CHANNELS && e.is_alive(shooter)
-                            && _channel(launch, world, shooter, ch, out var bl, out int brow)
-                            && bl!.ok[brow * LauncherColumns.LANES + ch] != 0)
+                            && _channel(launch, world, shooter) is LauncherRow bl
+                            && bl.channel_ok(ch))
                         {
                             var (origin, _, _) = Weapons.aim_of(world, shooter);
                             if (Sight.clear(world, origin, p0, Sight.LOS_STEP))
                             {
-                                var at = bl.point_at(brow, ch);
-                                var tv = bl.tvel_at(brow, ch);
-                                var ta = bl.tacc_at(brow, ch);
+                                var at = bl.point(ch);
+                                var tv = bl.tvel(ch);
+                                var ta = bl.tacc(ch);
                                 // the lead is solved with the speed this round will
                                 // *average* to the target, not the 40 m/s it left the
                                 // tube with: a lead computed off the launch speed asks
@@ -97,25 +97,18 @@ public static partial class Flights
                 }
             }
 
-            /// <summary>The launcher's row of the channel this round rides.  The
-            /// shooter is an id the round carries (`proj_src`), so the row it stands on
-            /// is looked up once here and the four channel buffers are then plain rows;
-            /// false when that hull carries no designator at all.</summary>
-            private static bool _channel(List<LauncherColumns> launch, World world,
-                                         int shooter, int ch,
-                                         out LauncherColumns? bl, out int row)
+            /// <summary>The launcher's row.  The shooter is an id the round carries
+            /// (`proj_src`), so the row it stands on is looked up once here and each of
+            /// the four channel lanes is then plain row access; null when that hull
+            /// carries no designator at all.</summary>
+            private static LauncherRow? _channel(List<LauncherColumns> launch, World world,
+                                                 int shooter)
             {
-                bl = null; row = 0;
                 var slot = world.ecs.slot(shooter);
-                if (!slot.ok) return false;
+                if (!slot.ok) return null;
                 foreach (var c in launch)
-                {
-                    if (c.arch != slot.a) continue;
-                    bl = c;
-                    row = slot.row;
-                    return true;
-                }
-                return false;
+                    if (c.arch == slot.a) return c.row(slot.row);
+                return null;
             }
 
             /// <summary>The direct law's demand: the pull back onto the laser line, plus

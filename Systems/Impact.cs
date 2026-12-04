@@ -20,19 +20,19 @@ public static class Impact
         foreach (var g in e.groups(ImpactColumns.names))
         {
             var c = new ImpactColumns(g);
-            foreach (int i in c)
+            foreach (var r in c)
             {
-                int pid = c.ids[i];
-                if (c.hit_t[i] > 1f) continue;                   // nothing this tick
-                var wd = Defs.WEAPONS[c.wid[i]];
-                byte kind = c.hit_kind[i];
-                var p = new Vec3(c.hit_pos[i * 3], c.hit_pos[i * 3 + 1], c.hit_pos[i * 3 + 2]);
+                if (r.hit_t > 1f) continue;                      // nothing this tick
+                int pid = r.eid;
+                var wd = Defs.WEAPONS[r.wid];
+                byte kind = r.kind;
+                var p = r.hit_pos;
                 switch (kind)
                 {
                     case Defs.HIT_UNIT:
                     {
-                        int unit = c.hit_unit[i];
-                        int mod = c.hit_mod[i];
+                        int unit = r.hit_unit;
+                        int mod = r.hit_mod;
                         _detonate(world, p, wd, pid, unit, mod);
                         break;
                     }
@@ -48,8 +48,8 @@ public static class Impact
                         // off: the burst's own blast is the whole of what an airburst
                         // does to him, exactly as it does to everyone else in the
                         // pattern.
-                        int tid = c.hit_unit[i];
-                        float gap = c.hit_gap[i];
+                        int tid = r.hit_unit;
+                        float gap = r.gap;
                         bool human = e.has(tid, "person");
                         int spared = -1;
                         if (!human)
@@ -116,7 +116,7 @@ public static class Impact
 /// system upstream wrote, and the two words that say which round it was.  This is the
 /// only reader of `first_hit_*` there is.
 /// </summary>
-public sealed class ImpactColumns : Columns<int>
+public sealed class ImpactColumns : Columns<ImpactRow>
 {
     public float[] hit_t = null!, hit_pos = null!, hit_gap = null!;
     public byte[] wid = null!, hit_kind = null!, hit_mod = null!;
@@ -141,5 +141,36 @@ public sealed class ImpactColumns : Columns<int>
         hit_unit = g.i("first_hit_unit");
     }
 
-    public override int row(int i) => i;
+    public override ImpactRow row(int i) => new ImpactRow(this, i);
+}
+
+/// <summary>One round and the single contact that ended it: the record every collision
+/// system upstream wrote, and the two words that say which round it was.  This is the
+/// only reader of `first_hit_*` there is.</summary>
+public readonly struct ImpactRow : IRow<ImpactColumns>
+{
+    private readonly ImpactColumns _c;
+    public readonly int i;
+
+    public ImpactRow(ImpactColumns c, int i) { _c = c; this.i = i; }
+
+    public ImpactColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    /// <summary>s into the tick of the contact: anything past 1 is "nothing this
+    /// tick" (`FIRST_HIT_ARMED`), which is what makes an empty record cheap.</summary>
+    public float hit_t => _c.hit_t[i];
+    /// <summary>What the round ran into (`Defs.HIT_*`).</summary>
+    public byte kind => _c.hit_kind[i];
+    /// <summary>Where it stopped: the burst's own point.</summary>
+    public Vec3 hit_pos => new(_c.hit_pos[i * 3], _c.hit_pos[i * 3 + 1], _c.hit_pos[i * 3 + 2]);
+    /// <summary>The hull it hit or fused on, or -1.</summary>
+    public int hit_unit => _c.hit_unit[i];
+    /// <summary>The module of that hull, or 0.</summary>
+    public byte hit_mod => _c.hit_mod[i];
+    /// <summary>m between the fuse and the hull it found (a proximity burst).</summary>
+    public float gap => _c.hit_gap[i];
+    /// <summary>What the round flies as (`Defs.WEAPONS` key).</summary>
+    public byte wid => _c.wid[i];
 }

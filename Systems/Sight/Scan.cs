@@ -129,17 +129,16 @@ public static class Scan
         foreach (var g in e.groups(CombatScanColumns.names))
         {
             var c = new CombatScanColumns(g);
-            foreach (int k in c)
+            foreach (var r in c)
             {
-                int id = c.ids[k];
-                fac_t[id] = (sbyte)c.faction[k];
-                etype_t[id] = c.etype[k];
+                fac_t[r.eid] = (sbyte)r.faction;
+                etype_t[r.eid] = r.etype;
             }
         }
         foreach (var g in e.groups(LockableColumns.names))
         {
             var c = new LockableColumns(g);
-            foreach (int k in c) world.scan_lock[c.ids[k]] = 1;
+            foreach (var r in c) world.scan_lock[r.eid] = 1;
         }
     }
 }
@@ -148,7 +147,7 @@ public static class Scan
 /// for and what it is (its type gives the deck's height and the recognition range).
 /// A `combat` hull is one that may be fought at all - a wreck, a corpse and a puff are
 /// out of the table by construction.</summary>
-public sealed class CombatScanColumns : Columns<int>
+public sealed class CombatScanColumns : Columns<CombatScanRow>
 {
     public byte[] faction = null!, etype = null!;
 
@@ -163,13 +162,31 @@ public sealed class CombatScanColumns : Columns<int>
         faction = g.u8("faction"); etype = g.u8("etype");
     }
 
-    public override int row(int i) => i;
+    public override CombatScanRow row(int i) => new CombatScanRow(this, i);
+}
+
+/// <summary>One hull a scan may find: its side and its type.  Nothing else about it is
+/// in the table - a candidate's geometry comes from the grid, when the aperture asks.
+/// </summary>
+public readonly struct CombatScanRow : IRow<CombatScanColumns>
+{
+    private readonly CombatScanColumns _c;
+    public readonly int i;
+
+    public CombatScanRow(CombatScanColumns c, int i) { _c = c; this.i = i; }
+
+    public CombatScanColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    public byte faction => _c.faction[i];
+    public byte etype => _c.etype[i];
 }
 
 /// <summary>Every hull a seeker may lock: one component, so the schema is the query.
 /// `Scan.candidates` reads the same table for the same reason - a round that can lock
 /// it can find it.</summary>
-public sealed class LockableColumns : Columns<int>
+public sealed class LockableColumns : Columns<LockableRow>
 {
     public static readonly string[] names = { "lockable" };
 
@@ -179,5 +196,19 @@ public sealed class LockableColumns : Columns<int>
 
     protected override void bind(Group g) { }
 
-    public override int row(int i) => i;
+    public override LockableRow row(int i) => new LockableRow(this, i);
+}
+
+/// <summary>One hull a seeker may take: the tag is the whole of it, so the row is an
+/// id and nothing more.</summary>
+public readonly struct LockableRow : IRow<LockableColumns>
+{
+    private readonly LockableColumns _c;
+    public readonly int i;
+
+    public LockableRow(LockableColumns c, int i) { _c = c; this.i = i; }
+
+    public LockableColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
 }

@@ -99,13 +99,13 @@ public static class Waves
             int owner = town.owner;
             foreach (var c in cols)
             {
-                foreach (int k in c)
+                foreach (var r in c)
                 {
-                    float dx = c.pos[k * 3] - town.x;
-                    float dz = c.pos[k * 3 + 2] - town.z;
+                    float dx = r.pos.x - town.x;
+                    float dz = r.pos.z - town.z;
                     if (dx * dx + dz * dz >= r2) continue;
                     near = true;
-                    int f = c.faction[k];
+                    int f = r.faction;
                     // someone the town does not belong to is standing in the ring: the
                     // place is being fought over, and no column is raised out of a
                     // firefight
@@ -313,7 +313,7 @@ public static class Waves
 /// <summary>The hulls a ring counts: every entity that fights and may be fought, with
 /// the two words the ring asks about it - where it stands and which side it stands for.
 /// </summary>
-public sealed class CaptureColumns : Columns<int>
+public sealed class CaptureColumns : Columns<CaptureRow>
 {
     public float[] pos = null!;
     public byte[] faction = null!;
@@ -329,5 +329,22 @@ public sealed class CaptureColumns : Columns<int>
         pos = g.f("pos"); faction = g.u8("faction");
     }
 
-    public override int row(int i) => i;
+    public override CaptureRow row(int i) => new CaptureRow(this, i);
+}
+
+/// <summary>One hull a capture ring counts: where it stands and which side it stands
+/// for.  Whether it is inside a ring is the town's question, not the row's.</summary>
+public readonly struct CaptureRow : IRow<CaptureColumns>
+{
+    private readonly CaptureColumns _c;
+    public readonly int i;
+
+    public CaptureRow(CaptureColumns c, int i) { _c = c; this.i = i; }
+
+    public CaptureColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    public Vec3 pos => new(_c.pos[i * 3], _c.pos[i * 3 + 1], _c.pos[i * 3 + 2]);
+    public byte faction => _c.faction[i];
 }

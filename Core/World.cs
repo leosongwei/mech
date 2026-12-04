@@ -316,7 +316,7 @@ public sealed class World
     /// mission columns a lane hull or a raider needs.
     ///
     /// The returned id is a *reserved* id (`ECS.create`): the entity exists from the
-    /// tick's commit on, so nothing may read its columns before then.
+    /// end of the pass that built it on, so nothing may read its columns before then.
     /// </summary>
     public int spawn_unit(int etype, int faction, float x, float z, int owner = -1,
                           int[]? weapons = null, float hp_scale = 1f,
@@ -508,8 +508,9 @@ public sealed class World
         if (pooled && !comps.Contains("hp"))
             throw new InvalidOperationException("an interceptable round must own a pool");
         // the credit and the memory are frozen here, at the muzzle, while the
-        // shooter's row is still in the state the shot was fired in; `create` only
-        // queues the writes that follow
+        // shooter's row is still in the state the shot was fired in; `create` queues the
+        // writes that follow, and the weapons pass lays them down when it ends, so the
+        // flights below give this round its first metre on the tick it is fired
         int src_pid = e.iv("owner").get(src, 0);
         ushort src_name = e.uv16("name_id").get(src, 0);
         byte src_etype = e.uv("etype").get(src, 0);
@@ -799,11 +800,15 @@ public sealed class World
         // hundreds of times a tick.  Movers *and* combatants: a command base never
         // moves, and the AI has to find it to shoot it
         grid.build(ecs, "moves", "combat", "unit");
-        foreach (var system in systems) system(this, dt);
-        // the one point in a tick where archetype rows move: everything the systems
-        // queued appears, everything they flagged is reaped (`Ecs/Ecs.cs`).  The
-        // snapshot below is built from that battlefield, and the next tick's systems
-        // walk a row set that no longer changes under them
+        // a pass boundary closes every system: what that pass created is real for the
+        // passes below it, which is what lets a round leave the muzzle and fly on the
+        // tick it is fired.  Deletion waits for the commit below, so a row set never
+        // shrinks under a running pass
+        foreach (var system in systems) { system(this, dt); ecs.end_pass(); }
+        // everything the systems flagged for deletion is reaped here, and whatever the
+        // last pass created lands here too (`Ecs/Ecs.cs`).  The snapshot below is built
+        // from that battlefield, and the next tick's systems walk a row set that no
+        // longer changes under them
         ecs.commit();
         if (winner >= 0)
         {

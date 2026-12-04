@@ -200,8 +200,12 @@ first_hit_ground/structures/units/fuse,   # 各弹道段遇到的对象（仅记
 impact,                             # 该记录的唯一读者；在此终结弹体
 blasts, mortality, economy, debris, # 伤害链，按此顺序
 mode post-systems               # battle：波次
-commit                          # 本 tick 的创建与删除在此落地（不是系统）
+commit                          # 判死的实体在此落地（不是系统）
 ```
+
+每个 system 之后是一条边界（`ecs.end_pass()`）：那个 system 创建的实体从这一刻起是活的，
+下面是系统就能查询到——一颗弹在 `weapons` 里出管，在同一 tick 的飞行块里飞出去。删除仍只在
+tick 末尾落地，所以行集在一个 tick 内只长不缩。
 
 客户端为四层单向依赖，由 `frontend/scripts/depgraph.mjs` 检查：
 `core -> net/map/audio/render/input -> scene/hud/fx -> app`。

@@ -5,7 +5,7 @@
 > 身份是组件、一个 `pos` 一个 `vel`、访问顺序不属于仿真）。
 > **代码**：`Ecs/Ecs.cs`、`Ecs/Components.cs`、`Core/World.cs`（工厂）、`Core/Grid.cs`、
 > `Core/Rng.cs`、`Modes/Mode.cs`、`Modes/Modes.cs`、`Systems/Datalink.cs`
-> **核对**：1.49.4 / 2026-12-04
+> **核对**：1.49.5 / 2026-12-04
 
 玩家能看见的规则与数值不在这里：单位、武器、伤害、移动、视线各有一页（见 §12）。
 
@@ -21,8 +21,9 @@
 
 `eid` 不再是存储地址：`ECS._arch[eid]` / `ECS._row[eid]` 把它翻成 (archetype, row)，
 `eid` 在实体活着期间不变，实体死后也不会被发给别人（§8）。
-**一 tick 之内 `row` 不动**：行的搬动（`swap_remove`）只发生在 tick 末尾的 `commit`，
-所以一套 `Group` / `Columns` 的缓冲与行集在整 tick 内有效。
+**一 tick 之内 `row` 只会被追加**：`swap_remove` 只发生在 tick 末尾的 `commit`，创建则在每个
+system 结束时落地（§8），所以一套 `Group` / `Columns` 的行集在一个 system 之内有效，任意一个
+`eid` 的 `row` 在整个 tick 之内不变。
 
 ## 2. 存储形状
 
@@ -161,13 +162,14 @@ if (d.tags.Contains("moves") && !comps.Contains("vel_cmd")) throw ... "a mover m
 
 ## 8. 生命周期与 id 的单调分配
 
-生命周期是一对队列，提交点在 tick 末尾：
+生命周期是一个创建队列、一个删除标记，创建在每个 system 结束时落地，删除在 tick 末尾：
 
 | 门 | 作用 | 提交后 |
 | --- | --- | --- |
-| `create(comps, init)` | 铸造 id、入队一次创建；`init` 在提交时写这一行 | 实体出现，`alive[eid] = true` |
+| `create(comps, init)` | 铸造 id、入队一次创建；`init` 在落地时写这一行 | 实体出现，`alive[eid] = true` |
+| `end_pass()` | 把创建队列落地；`World.update` 在每个 system 之后调它 | 本 system 造的东西，下面几个 system 就看得见 |
 | `mark_deleted(eid)` | 置 `should_be_deleted`，入队一次删除 | 行被 `swap_remove`，`alive[eid] = false` |
-| `commit()` | 先扫删除，再按入队顺序落创建 | tick 内唯一搬行的地方 |
+| `commit()` | 先扫删除，再落地剩下的创建 | tick 内唯一搬行的地方 |
 | `create_now` / `delete_now` | `create` / `mark_deleted` 加一次 `commit` | 建场代码用（`Harness/`、模式建场） |
 
 * `create` 返回的 id 是**预留 id**：id 已经铸造，可以存进组件、`Player.mech`、`world.links`，
@@ -176,8 +178,12 @@ if (d.tags.Contains("moves") && !comps.Contains("vel_cmd")) throw ... "a mover m
 * `mark_deleted` 之后实体**仍然活着**，本 tick 余下的遍历照样看得到它、照样结算它；重复结算属于
   接受的代价。不允许结算两次的地方各自带着自己的记录（弹体命中是 `first_hit_record`，死亡只在
   `Mortality` 每 tick 判一次），标记位不是读者的义务。`mark_deleted` 幂等。
-* 提交点只有两个：`World.update` 的最后一条语句，以及建场代码（`World` 构造、`reset_match`、
-  `harness` 场景）自己调一次。系统内部不调 `commit`。
+* **创建在每个 system 结束时落地**：`end_pass` 在 `World.update` 的循环里紧跟每个 system
+  （`Core/World.cs`）。一颗弹在 `weapons` 里出管，就要在同一 tick 的飞行块里飞出去——若等到
+  tick 末尾才落行，它会在炮口上停一 tick，横移时看得见它先出现在炮口再一次弹出去；火控的
+  落点解算也因此差一 tick。延迟到 tick 末尾的只有**删除**，所以行集只会长、不会缩，一个 system
+  遍历自己那批行时没有行会在脚下被搬走。
+* 系统内部不调 `commit`：需要让自己造的东西晚一 tick 才出现，那是另一个系统的事。
 * `World.update` 末尾的 `commit` 也是快照的时点：客户端看到的是提交后的战场。
 
 其余不变量：

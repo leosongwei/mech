@@ -160,11 +160,13 @@ export function onFx(app, events) {
 // the model hangs its flame 2.4 m behind the round's centre along the flight
 // path, so the plume has to start there too.  The spacing is the round's own:
 // `particles.trail` keeps the last point per key and answers nothing for a round
-// that has not covered the gap yet.
+// that has not covered the gap yet.  A shell has no motor to smoke with, and the
+// loitering munition (`proj_kind` 4) is driven by a ducted fan: neither leaves
+// anything behind it.
 export function missileTrails(app) {
   const P = app.particles;
   for (const p of app.net.projectiles) {
-    if (p.kind === 0) continue;
+    if (p.kind === 0 || p.kind === 4) continue;
     const sp = Math.hypot(p.vx, p.vy, p.vz) || 1;
     const k = 2.4 / sp;
     P.trail(p.id, p.x - p.vx * k, p.y - p.vy * k, p.z - p.vz * k, 7);

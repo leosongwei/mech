@@ -1,5 +1,6 @@
 // A round in flight: a tracer as one unlit pyramid stretched along its own
-// path, everything guided as a body and a nose with the motor's flame behind.
+// path, everything guided as a body and a nose with the motor's flame behind,
+// and the loitering munition as its own airframe with no flame at all.
 //
 // The pieces are laid out along the round's *flight* path (`pitch`), never its
 // ground track: `at` only lays an offset out in the yaw plane, so a climbing
@@ -8,6 +9,13 @@
 
 import { PRIM } from '../render/primitives.js';
 import { FORWARD, at } from './helpers.js';
+
+// `proj_kind` 4: the loitering munition (`Defs.PROJ_DRONE`).  It is the one
+// round drawn as an aircraft rather than as a body with a plume, so it is told
+// apart here rather than in the shared body below.
+const DRONE = 4;
+const DRONE_HULL = [0.82, 0.84, 0.86];   // the airframe's grey-white
+const DRONE_LENS = [0.06, 0.11, 0.28];   // the seeker's dark blue window
 
 export function projectile(b, p, ctx) {
   const defs = ctx.defs;
@@ -28,6 +36,18 @@ export function projectile(b, p, ctx) {
     const len = Math.min(16, speed * 0.014);
     const wid = Math.max(0.08, cal * 0.011);
     at(b, PRIM.PYRAMID, fake, yaw, FORWARD + pitch + Math.PI, 0, 0, 0, wid, len, wid, col);
+  } else if (p.kind === DRONE) {
+    // The airframe is one mesh and one instance (`PRIM.DRONE`, scaled by the
+    // round's own `body`: across, then along the bore), and the seeker window
+    // is the second: a lens whose diameter is the fuselage's square side, half
+    // proud of the nose.  The round has a ducted fan, so nothing burns behind
+    // it - no flame here, and no trail either (`fx/dispatch.js`).
+    const size = (wd && wd.body) || [0.18, 1.50];
+    const side = size[0], len = size[1];
+    const put = (mesh, d, sx, sy, sz, colour) => at(b, mesh, fake, yaw,
+      FORWARD + pitch, 0, d * Math.sin(pitch), d * Math.cos(pitch), sx, sy, sz, colour);
+    put(PRIM.DRONE, 0, side, len, side, DRONE_HULL);
+    put(PRIM.SPHERE, len * 0.5, side, side, side, DRONE_LENS);
   } else {
     // Every piece sits `d` metres along the round's own flight path, not along
     // its ground track: `at` only lays an offset out in the yaw plane, so a
@@ -35,11 +55,11 @@ export function projectile(b, p, ctx) {
     // where a level one would have them - the pieces come apart.
     const put = (mesh, d, sx, sy, sz, colour) => at(b, mesh, fake, yaw,
       FORWARD + pitch, 0, d * Math.sin(pitch), d * Math.cos(pitch), sx, sy, sz, colour);
-    // The round is drawn at its own size when the table says it (`body`, the
-    // (across, long) pair - a missile has to be the size of the mouth it leaves
-    // from), and at the shared big body everything else flies as otherwise:
-    // large enough to read at 2 km, which is what a tracer's shape is for.
-    const size = (wd && wd.body) || [0.32, 3.2];
+    // Every round the table fires a motor, a wing or a warhead with names its
+    // own size (`body`, the (across, long) pair in metres): a missile is drawn
+    // the size of the mouth it leaves from, not at a size picked to be read at
+    // 2 km.  The pair here is what an entry without one falls back to.
+    const size = (wd && wd.body) || [0.18, 1.50];
     const bd = size[0], bl = size[1];
     put(PRIM.CYL, bl * -0.19, bd, bl, bd, [0.78, 0.78, 0.8]);
     put(PRIM.CONE, bl * 0.44, bd, bl * 0.34, bd, col);

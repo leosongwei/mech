@@ -125,6 +125,7 @@ public sealed class RackSpec
     public float mouth;         // centre + length / 2: where a round leaves from
     public float elev;          // the launcher's own elevation, rad
     public bool bolted;         // the arm's slewing does not move the tubes at all
+    public string tube = "hex"; // cell section the client draws: "hex" or "square"
     public float box_len;       // the body drawn round the lattice
     public float box_w;
     public float box_h;
@@ -152,6 +153,8 @@ public static partial class Defs
     /// not of where the pilot is looking</para>
     /// <para>box          explicit (length, width, height) when the drawn body is not
     /// the one the lattice derives</para>
+    /// <para>tube         the section the client draws for a cell: "hex" for the cells
+    /// of a bundled nest, "square" for the boxed rounds of a loitering munition</para>
     /// <para>The body is a box around the cells and nothing more: the lattice plus
     /// `frame`, `end` shorter than the tubes at each end - so it reads as a launcher
     /// with mouths rather than as a solid block with dots on it.</para>
@@ -159,7 +162,8 @@ public static partial class Defs
     public static RackSpec rack(int cols, int rows, int? count = null, float bore = 0.19f,
                                 float length = 1.30f, float centre = 0.75f, float wall = 0.04f,
                                 float? pitch = null, float end = 0.10f, float frame = 0.10f,
-                                float elev = 0.0f, bool bolted = false, float[]? box = null)
+                                float elev = 0.0f, bool bolted = false, float[]? box = null,
+                                string tube = "hex")
     {
         int cells = cols * rows;
         int n = count ?? cells;
@@ -180,7 +184,7 @@ public static partial class Defs
             cols = cols, rows = rows, count = n, bore = bore,
             length = length, pitch = p, centre = centre,
             mouth = centre + length * 0.5f, elev = elev,
-            bolted = bolted, box_len = bl, box_w = bw, box_h = bh,
+            bolted = bolted, tube = tube, box_len = bl, box_w = bw, box_h = bh,
         };
     }
 
@@ -247,15 +251,17 @@ public static partial class Defs
     public static readonly RackSpec RACK_SACLOS = rack(4, 4, 16, bore: 0.24f, pitch: 0.28f,
                                                       length: 1.70f, centre: 0.0f,
                                                       end: 0.25f, frame: 0.025f, elev: 0.18f);
-    // The loitering munition's rack: sixteen tubes, four across and four high, at the
-    // top attack's tube size and elevation.  A tube is a tube - what leaves it is the
+    // The loitering munition's rack: sixteen cells, four across and four high, at the
+    // top attack's cell size and elevation.  A cell is a cell - what leaves it is the
     // round's own body (`body`), and the launcher only has to be wide enough that
     // four rows of four fit.  Bolted at the top attack's quadrant, because these
-    // rounds climb before they have any speed to fly on.
+    // rounds climb before they have any speed to fly on.  Its cells are square: the
+    // munition is a boxed airframe, so the launcher it comes out of is a grid of
+    // square mouths rather than the rocket nest's hexagons.
     public static readonly RackSpec RACK_LOITER = rack(4, 4, 16, bore: 0.24f, pitch: 0.28f,
                                                       length: 1.70f, centre: 0.0f,
                                                       end: 0.25f, frame: 0.025f, elev: 0.73299f,
-                                                      bolted: true);
+                                                      bolted: true, tube: "square");
 }
 
 // One entry of `WEAPONS`: everything the server, the client and the ballistics
@@ -472,7 +478,8 @@ public static partial class Defs
             burn = 1.05f, mass = 11.3f, dia = 0.080f, cd0 = 0.30f,
             range = 1000, cost = 50, ammo_cost = 0.2f, @lock = 0, salvo = 1,
             semi = 0, color = new[] { 1.0f, 0.45f, 0.15f }, cal = 80f, rcs = 0.005f,
-            rack = RACK_ROCKET, desc = "40 rounds, hold to fire, sighted to 1 km",
+            rack = RACK_ROCKET, body = new[] { 0.08f, 1.80f },
+            desc = "40 rounds, hold to fire, sighted to 1 km",
         },
         // Vikhr class: a 130 mm, 45 kg supersonic beam rider.  A *soft* launch: 40 m/s
         // off the rail, 0.4 s (16 m) clear of the hull before the motor lights, so the
@@ -526,7 +533,8 @@ public static partial class Defs
             cl_alpha = 15.0f, cl_max = 4.5f,
             range = 3400, lock_range = 4000, cost = 200, ammo_cost = 5.0f, @lock = 1, salvo = 0,
             semi = 0, color = new[] { 0.35f, 1.0f, 0.55f }, cal = 152f,
-            rcs = 0.02f, rack = RACK_SACLOS, desc = "Lock on, then ride the laser in",
+            rcs = 0.02f, rack = RACK_SACLOS, body = new[] { 0.18f, 1.50f },
+            desc = "Lock on, then ride the laser in",
         },
         // Javelin class, flown as an aeroplane rather than as a curve: the tube is
         // elevated to `loft`, a 20 m/s soft launch, then 3.4 s of motor (11.2 g) that
@@ -565,7 +573,7 @@ public static partial class Defs
             mass = 20.0f, dia = 0.127f, cd0 = 0.75f, k_cl = 0.12f, cl_alpha = 16.0f,
             cl_max = 5.0f, burn = 3.4f, ignite = 0.15f, loft = RACK_TOP.elev, apex = 950.0f,
             turn_r = 700.0f, pn_n = 4.0f, pn_r = 300.0f, pn_v = 120.0f,
-            rack = RACK_TOP, body = new[] { 0.18f, 1.30f },
+            rack = RACK_TOP, body = new[] { 0.18f, 1.50f },
             @lock = 1, ai_gap = AI_LAUNCH_GAP, salvo = 0, semi = 0,
             color = new[] { 1.0f, 0.35f, 0.9f }, cal = 127f, rcs = 0.02f,
             desc = "4 km lock-on, fire and forget",
@@ -593,6 +601,7 @@ public static partial class Defs
             burn = 0.80f, mass = 2.25f, dia = 0.085f, cd0 = 0.30f,
             cost = -1, ammo_cost = 8.0f, @lock = 0, salvo = 0, semi = 0,
             color = new[] { 1.0f, 0.5f, 0.2f }, cal = 85f, rcs = 0.002f,
+            body = new[] { 0.085f, 0.93f },
             desc = "800 m anti-tank rocket",
         },
         // 105 mm smoothbore: a tank gun hung on a mech arm, not an autocannon.  One
@@ -637,7 +646,8 @@ public static partial class Defs
             expire_burst = true,
             cost = -1, ammo_cost = 0.0f, @lock = 1, salvo = 0, semi = 0,
             color = new[] { 0.35f, 1.0f, 0.55f }, cal = 152f, rcs = 0.02f,
-            rack = RACK_SACLOS, desc = "Beam riding, one round every five seconds",
+            rack = RACK_SACLOS, body = new[] { 0.18f, 1.50f },
+            desc = "Beam riding, one round every five seconds",
         },
         // The S-8's high-explosive sibling: the same 80 mm airframe, the same 55 m/s
         // launch charge, the same 560 m/s^2 motor and the same 5 x 8 nest of 40 tubes -
@@ -683,7 +693,8 @@ public static partial class Defs
             burn = 1.05f, mass = 11.3f, dia = 0.080f, cd0 = 0.30f,
             range = 1000, cost = 50, ammo_cost = 0.2f, @lock = 0, salvo = 1,
             semi = 0, color = new[] { 1.0f, 0.78f, 0.32f }, cal = 80f, rcs = 0.005f,
-            rack = RACK_ROCKET, desc = "40 rounds, blast-fragmentation, sighted to 1 km",
+            rack = RACK_ROCKET, body = new[] { 0.08f, 1.80f },
+            desc = "40 rounds, blast-fragmentation, sighted to 1 km",
         },
         // The loitering munition: a folded-wing round that climbs to 200 m above the
         // ground and searches from there (`docs/plans/drone.md` has the geometry -
@@ -717,7 +728,7 @@ public static partial class Defs
             range = 4000, lock_range = 4000, cost = 300, ammo_cost = 10.0f,
             @lock = 2, salvo = 0, semi = 0, ai_gap = LOITER_GAP,
             color = new[] { 1.0f, 0.85f, 0.45f }, cal = 500f, rcs = 0.02f,
-            rack = RACK_LOITER, body = new[] { 0.18f, 1.30f },
+            rack = RACK_LOITER, body = new[] { 0.18f, 1.50f },
             desc = "Loiters over the ground it was aimed at, dives on what it finds",
         },
     };

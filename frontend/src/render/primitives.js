@@ -1,7 +1,7 @@
 // The primitives, and what each one is.
 //
-// Everything drawn in the world is one of twelve unit-sized shapes: a hull is a
-// box, a wheel a cylinder on its side, a barrel a cylinder, a boulder a rock. A primitive is
+// Everything drawn in the world is one of fourteen unit-sized shapes: a hull is
+// a box, a wheel a cylinder on its side, a barrel a cylinder, a boulder a rock. A primitive is
 // a three geometry plus the two facts the body program needs to know before it
 // can shade one - whether it paints house walls, whether it is lit at all - and
 // the capacity its instance buffer is allocated at.
@@ -9,7 +9,9 @@
 // The geometry is authored here rather than taken from three's stock shapes
 // because the polygons are hand-tuned: a twelve by eight sphere, six-sided
 // rocket cells, a nose that comes to a line instead of a point. They all fit the
-// unit cube, so one instance matrix scales, rotates and places them.
+// unit cube, so one instance matrix scales, rotates and places them - except the
+// drone, which is a whole airframe in one geometry and is authored against its
+// own two yardsticks (`drone`).
 
 import { BufferGeometry, BufferAttribute } from 'three';
 
@@ -62,29 +64,40 @@ function norm(v) {
   return [v[0] / l, v[1] / l, v[2] / l];
 }
 
+// The six faces of a block as (normal, u, w) basis triples, and the two
+// triangles of a face as (u, w) sign pairs. One table lays out every flat-sided
+// piece in this file: a face is the same walk whatever the block's size and
+// place.
+const BLOCK_FACES = [
+  [[0, 0, 1], [1, 0, 0], [0, 1, 0]],
+  [[0, 0, -1], [-1, 0, 0], [0, 1, 0]],
+  [[1, 0, 0], [0, 0, -1], [0, 1, 0]],
+  [[-1, 0, 0], [0, 0, 1], [0, 1, 0]],
+  [[0, 1, 0], [1, 0, 0], [0, 0, -1]],
+  [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
+];
+const BLOCK_CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
+
+// One flat-shaded block at `c` with half-extents `h`: the six faces above, each
+// wound so its normal points out of the block.
+function block(m, c, h) {
+  for (const [n, u, w] of BLOCK_FACES) {
+    for (const [cu, cw] of BLOCK_CORNERS) {
+      m.vertex([
+        c[0] + (n[0] + u[0] * cu + w[0] * cw) * h[0],
+        c[1] + (n[1] + u[1] * cu + w[1] * cw) * h[1],
+        c[2] + (n[2] + u[2] * cu + w[2] * cw) * h[2],
+      ], n);
+    }
+  }
+}
+
 // The unit cube, centred on the origin: hulls, crates, smoke canisters, and the
 // facade mesh, which is the same cube with a wall pattern painted on by the
 // fragment shader.
 function box() {
   const m = new Mesh();
-  const faces = [
-    [[0, 0, 1], [1, 0, 0], [0, 1, 0]],
-    [[0, 0, -1], [-1, 0, 0], [0, 1, 0]],
-    [[1, 0, 0], [0, 0, -1], [0, 1, 0]],
-    [[-1, 0, 0], [0, 0, 1], [0, 1, 0]],
-    [[0, 1, 0], [1, 0, 0], [0, 0, -1]],
-    [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
-  ];
-  const corners = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
-  for (const [n, u, w] of faces) {
-    for (const [cu, cw] of corners) {
-      m.vertex([
-        n[0] * 0.5 + u[0] * cu * 0.5 + w[0] * cw * 0.5,
-        n[1] * 0.5 + u[1] * cu * 0.5 + w[1] * cw * 0.5,
-        n[2] * 0.5 + u[2] * cu * 0.5 + w[2] * cw * 0.5,
-      ], n);
-    }
-  }
+  block(m, [0, 0, 0], [0.5, 0.5, 0.5]);
   return m.build();
 }
 
@@ -294,6 +307,56 @@ function hexTube() {
   return m.build();
 }
 
+// A four-sided tube along Y, open at +Y and plugged dark at the far end: the
+// cell the hexagon is, for a launcher whose rounds are boxed rather than
+// bundled. Four walls instead of six, and a square mouth on the face.
+function squareTube() {
+  const m = new Mesh();
+  const ring = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+  for (let i = 0; i < 4; i++) {
+    const [x0, z0] = ring[i];
+    const [x1, z1] = ring[(i + 1) % 4];
+    // `face` turns a polygon outward from the origin, and every wall of a tube
+    // lies off-centre in its own normal, so the winding follows from the table
+    m.face([[x0, 0.5, z0], [x1, 0.5, z1], [x1, -0.5, z1], [x0, -0.5, z0]]);
+  }
+  // the dark bottom of the cell, facing back up the tube
+  const a = [-0.5, -0.5, -0.5], b = [0.5, -0.5, -0.5];
+  const c = [0.5, -0.5, 0.5], d = [-0.5, -0.5, 0.5];
+  const up = [0, 1, 0];
+  m.vertex(a, up); m.vertex(b, up); m.vertex(c, up);
+  m.vertex(a, up); m.vertex(c, up); m.vertex(d, up);
+  return m.build();
+}
+
+// The loitering munition's airframe as one geometry: a square-section fuselage
+// with the seeker's window in its nose, a wing over the nose, a wing under the
+// tail, and two fins on the roof. The duct's fan is inside the fuselage and is
+// not drawn at all - the tail is the fuselage's own closed rear face.
+//
+// One instance draws the whole airframe, because a battle has hundreds of these
+// rounds in the air at once and a model of five pieces would be five instances
+// each. The parts are authored in metres in the round's own frame (+Y forward,
+// +X down, +Z across - where `FORWARD + pitch` puts a Y-axis primitive) and
+// divided by the two yardsticks the instance is scaled by, so `body` in the
+// weapon table still decides how big a drone is drawn.
+const DRONE_LEN = 1.50, DRONE_SIDE = 0.18;
+function drone() {
+  const m = new Mesh();
+  const part = (cx, cy, cz, hx, hy, hz) => block(m,
+    [cx / DRONE_SIDE, cy / DRONE_LEN, cz / DRONE_SIDE],
+    [hx / DRONE_SIDE, hy / DRONE_LEN, hz / DRONE_SIDE]);
+  part(0, 0, 0, 0.09, 0.75, 0.09);                  // fuselage: 0.18 m square
+  part(-0.094, 0.42, 0, 0.004, 0.15, 0.80);         // wing over the nose, 1.60 m span, 8 mm thick
+  part(0.094, -0.50, 0, 0.004, 0.12, 0.80);         // wing under the tail
+  // the two fins: flush against the fuselage's side walls (inner face on the
+  // wall at +-0.09) and standing out of the roof, the way a stowed fin lies
+  // along the side and springs up when the round is launched
+  part(-0.20, -0.56, 0.094, 0.11, 0.09, 0.004);
+  part(-0.20, -0.56, -0.094, 0.11, 0.09, 0.004);
+  return m.build();
+}
+
 // The vocabulary. `cap` is how many instances of that primitive one frame's
 // buffer holds - a guard against a runaway emitter, sized to what a battle
 // actually reaches (boxes are hulls, parts and a tracer's debris; the round
@@ -315,6 +378,8 @@ export const PRIM = {
   NOSE: 9,
   HEX: 10,
   PROW: 11,
+  SQTUBE: 12,
+  DRONE: 13,
 };
 
 export const PRIMS = [
@@ -330,6 +395,8 @@ export const PRIMS = [
   primitive(nose(0.34), 600),                                     // a cockpit
   primitive(hexTube(), 6000),                                     // one cell of a launcher rack
   primitive(prow(0.45, 0.52), 600),                               // a boat bow
+  primitive(squareTube(), 6000),                                  // one square cell of a rack
+  primitive(drone(), 3000),                                       // a loitering munition
 ];
 
 // The blended set - impact sprites, sparks, a missile's trail - is one flat cap

@@ -2,10 +2,10 @@
 
 > **读者**：维护者（写客户端 / 在浏览器里验证的人）
 > **一句话**：这个项目没有前端测试套件，改动都在浏览器里看——这页是控制台的门、自由相机、
-> 无键盘移动，以及求值与截图的手法。
+> 模型展示、无键盘移动，以及求值与截图的手法。
 > **代码**：`frontend/src/app/game.js`（暴露面）、`app/systems/camera.js`（`freeCam`）、
-> `render/renderer.js`、`main.js`
-> **核对**：1.39.0 / 2026-11-20
+> `scene/showcase.js`（`show`）、`render/renderer.js`、`main.js`
+> **核对**：1.50.0 / 2026-12-04
 
 ## 1. 入口
 
@@ -36,6 +36,7 @@
 | `g.particles` | 粒子池（`slots`、`update`、`emit`） |
 | `g.hud._project(x,y,z)` | 世界点投到屏幕坐标，拍照取景时对位用 |
 | `g.freeCam` | 自由相机（§3） |
+| `g.show` | 模型展示：把一发弹 / 一台车吊在空中（§4） |
 | `g.aim` / `g.lead` / `g.rwr` / `g.beliefs` | 视图系统各自的状态：吸附、预瞄圈、告警器、信念点 |
 
 ## 3. 自由相机 `g.freeCam`
@@ -64,7 +65,37 @@ g.freeCam(id)                                // 同上，标准机位
   是线上所有机甲。
 * spec 会活到释放或刷新页面为止：**页面跳转（`navigate`）回到大厅，要重新点 `DEPLOY`**。
 
-## 4. 无键盘移动
+## 4. 模型展示 `g.show`
+
+把一发弹或一台车**按给定位置和角度吊在空中**，每帧用画快照的同一批发射器重画——所以看到的
+就是游戏里画出来的那个模型，不是另画一份。改模型、比较两个模型的长细比时用它，不必等一发弹
+自己飞过眼前。实现在 `frontend/src/scene/showcase.js`，绘制接在 `app/frame.js` 的 `render`
+阶段（快照的两批发射器之后再各跑一次）。
+
+```js
+g.show({ round: 'loiter' })                            // 一发巡飞弹，自动排队到空位
+g.show({ round: 'saclos', x, y, z, yaw, pitch })       // 任意弹，按武器 key 指定
+g.show({ hull: 'mech', weapon: ['ac30', 'loiter'] })   // 一台机甲，按单位 key 指定
+g.show({ hull: 'apc', faction: 0 })                    // 阵营缺省是自己这一侧
+g.show()                                               // 现在摆了哪些、各自落在哪
+g.show(null)                                           // 全部撤掉
+```
+
+* **`round` / `hull` 用表里的 key**，不写数字：武器 key 见 `defs.weapons[].key`（`rocket`、
+  `saclos`、`topattack`、`loiter`、`apc_atgm`、`rpg`…），单位 key 见 `defs.units[].key`
+  （`rifleman`、`at_rifleman`、`apc`、`mech`、`command_base`、`civilian`、`bunker`…）。
+  弹的 `kind` 与单位 `etype` 都由表解出，写错 key 会抛异常（控制台里直接看见）。
+* **`x` / `y` / `z` 是世界米，`yaw` / `pitch` 是弧度**。不给位置时，模型排在自己机甲正前方
+  18 m、高 2 m 的一条横排上，**每摆一个就往右挪 4 m**（`AHEAD` / `UP` / `SLOT`），朝向跟着
+  机甲自己的 yaw——所以连发两条就是并排。
+* **排出来的位置可以读回来**：`g.show()` 返回每条 `{ x, y, z, yaw, pitch, round|hull }`，
+  它的 `x` / `z` 就是摆下去的那个点，取景时照它算眼位（§3 的固定眼）即可。
+* **同屏上限 32 条**（`MAX`）：满了再 `g.show` 会抛异常，`g.show(null)` 清空。
+* 一枚"弹"的尺寸与颜色全部来自表：`defs.weapons[].body` 是画出来的 (粗, 长)，`color` 是弹头。
+  弹比管细得多、或者比管粗得多，一眼就能在这儿看出来。
+* 展示的模型**不参与任何判定**：不在快照里、不进 HUD 的圈、不打人也不挨打。
+
+## 5. 无键盘移动
 
 `debug_tp` 沿**服务器**手里的输入朝向（`pl.in_yaw`）移动，`pos.y` 取该点地面高度，
 并把速度清零（一次跳跃不是运动）。所以迭代着走：先设 `g.input.yaw`，等几个 tick 让服务器
@@ -85,7 +116,7 @@ await sleep(1100);                           // 等快照对回来
 * 完整的分步循环与其余几手常用指令在
   [../product/interfaces/debug.md](../product/interfaces/debug.md) §4。
 
-## 5. 输入是字段，视线不是
+## 6. 输入是字段，视线不是
 
 * `g.input.pitch`、`g.input.yaw`、`g.input.freeYaw` 都是普通字段，直接写就行——无头自动化
   里合成鼠标移动不必，指针锁被浏览器拒绝也不会影响瞄准（没有用户手势，这属于预期）。
@@ -95,7 +126,7 @@ await sleep(1100);                           // 等快照对回来
 * 打死自己验证死亡流程：`debug_god` 关掉后 `g.net.send({t:'debug_hurt', module: 0, amount: 99999})`，
   相机落到基地环绕，`{t:'respawn'}` 立刻回来。
 
-## 6. 求值与截图走浏览器桥
+## 7. 求值与截图走浏览器桥
 
 控制台不是 shell，所以从外面驱动页面用浏览器桥：
 `POST http://127.0.0.1:10086/command`，`action` 为 `evaluate` 或 `screenshot`。
@@ -106,7 +137,7 @@ await sleep(1100);                           // 等快照对回来
   一次请求就能跑完；每次调用控制在 shell 超时以内，别用 `-m` 去顶。
 * **截图单独发一次请求**：求值返回之后画面才是要拍的那一帧。
 
-## 7. 拍照与取景技巧
+## 8. 拍照与取景技巧
 
 ```js
 const old = g.renderer.roads.count; g.renderer.roads.count = 0;   // 收起沥青
@@ -123,7 +154,7 @@ g.map.heightAt(x, z); g.map.walls; g.map.roads;                  // 画面背后
   所以地面、路面、屋顶都能和画面上的位置逐个对上。
 * 换掉整块画面用 `g._camera`；只想换视角用 `g.freeCam`（§3）。
 
-## 8. 相关页
+## 9. 相关页
 
 * 客户端的层、pass 顺序、场景局部坐标、质量档：同目录 [client.md](client.md)
 * 调试消息表与控制台示例：[../product/interfaces/debug.md](../product/interfaces/debug.md)

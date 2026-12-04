@@ -58,18 +58,23 @@ const GUN105_MUZZLE = GUN105_FACE + GUN105_LEN;    // 6.45 m: where it ends
 // about a pod or a rack lives in this file any more.
 const TUBE_COL = [0.08, 0.08, 0.09];     // a loaded cell
 const SPENT_TUBE = [0.03, 0.03, 0.04];   // a cell that has fired
+// The cell's drawn section, by the rack's own `tube` (the same field the server
+// carries in `defs.rack`): a bundled rocket nest is a face of hexagons, a
+// launcher of boxed rounds a face of squares.
+const CELL = { hex: PRIM.HEX, square: PRIM.SQTUBE };
 
-// A launcher that carries its rounds in tubes draws one hexagonal cell per
-// round on the grid the server fires them out of (`defs.rack_tube`): same
-// columns, same rows, same pitch, so the mouth a round leaves is the mouth that
-// was drawn.  The body is the box `defs.rack` derived for it - the lattice plus
-// a frame, shorter than the tubes so every mouth stands proud of the face
-// instead of being punched through a slab.
+// A launcher that carries its rounds in tubes draws one cell per round on the
+// grid the server fires them out of (`defs.rack_tube`): same columns, same
+// rows, same pitch, so the mouth a round leaves is the mouth that was drawn.
+// The body is the box `defs.rack` derived for it - the lattice plus a frame,
+// shorter than the tubes so every mouth stands proud of the face instead of
+// being punched through a slab.
 export function rack(put, p, spec, colour, flash) {
   // `bore` is the tube's outside diameter, and every primitive here scales as a
   // width, not a radius: drawing it at `bore / 2` put a tube a quarter of the
   // area on the face and left a hole's worth of empty box around it.
   const r = spec.bore;
+  const cell = CELL[spec.tube] || PRIM.HEX;
   // a box scales on X = along the bore, Y = up, Z = across (`box_h` is the
   // height and `box_w` the width - a five-across / eight-high nest is taller
   // than it is wide, and the other way round it would cut its own tubes off)
@@ -80,7 +85,7 @@ export function rack(put, p, spec, colour, flash) {
       // the only way the rack itself can show it is running out
       const idx = row * spec.cols + col;
       const spent = flash && idx < flash.spent;
-      put(PRIM.HEX, FORWARD + p, spec.centre, r, spec.length, r,
+      put(cell, FORWARD + p, spec.centre, r, spec.length, r,
         spent ? SPENT_TUBE : TUBE_COL,
         (col - (spec.cols - 1) / 2) * spec.pitch,
         (row - (spec.rows - 1) / 2) * spec.pitch);

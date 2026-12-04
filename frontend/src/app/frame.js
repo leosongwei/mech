@@ -188,12 +188,17 @@ function senseStage(app) {
 function render(app) {
   const { own, cam } = ctx;
   const ownId = own ? own.id : -1;
+  const units = {
+    defs: app.defs.weapons, flashes: app.flashes, ownId, now: ctx.now,
+    bore: app.bore,
+  };
+  const rounds = { defs: app.defs.weapons };
   app.renderer.draw(cam, (b) => {
-    emitUnits(b, app.net.entities, {
-      defs: app.defs.weapons, flashes: app.flashes, ownId, now: ctx.now,
-      bore: app.bore,
-    });
-    emitProjectiles(b, app.net.projectiles, { defs: app.defs.weapons });
+    emitUnits(b, app.net.entities, units);
+    emitProjectiles(b, app.net.projectiles, rounds);
+    // the console's model gallery (`g.show`), through the same two emitters
+    emitUnits(b, app.showcase.units, units);
+    emitProjectiles(b, app.showcase.projectiles, rounds);
     emitSmoke(b, app.net.smoke);
     app.particles.emit(b);
   });

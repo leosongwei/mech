@@ -68,8 +68,33 @@ public static class Beams
         e.uv("beam_ok").set(eid, pick, 0);
         // a channel laid afresh starts its memory off the hull's own body, so a
         // round fired on the same tick as the lock has a line to ride
-        _sample(world, eid, pick, tid, 0f);
+        _seed_memory(world, eid, pick, tid);
         return pick;
+    }
+
+    /// <summary>A fresh channel has no measurement behind it: its memory is the hull
+    /// itself, at the height of its body, walking at its own velocity.  `lay` is a
+    /// single-entity entry point (a trigger pull, a harness scene), so this is the one
+    /// place a channel is written by entity id.</summary>
+    private static void _seed_memory(World world, int eid, int ch, int tid)
+    {
+        var e = world.ecs;
+        int b3 = ch * 3, b2 = ch * 2;
+        var pos = e.fv("pos").get3(tid);
+        float h = Defs.UNIT_DEFS[e.uv("etype")[tid]].height * 0.5f;
+        var vel = e.fv("vel").get3(tid);
+        var mem = e.fv("beam_mem");
+        mem.set(eid, b3, pos.x);
+        mem.set(eid, b3 + 1, pos.y + h);
+        mem.set(eid, b3 + 2, pos.z);
+        var bvel = e.fv("beam_vel");
+        bvel.set(eid, b3, vel.x);
+        bvel.set(eid, b3 + 1, vel.y);
+        bvel.set(eid, b3 + 2, vel.z);
+        var pv = e.fv("beam_pv");
+        pv.set(eid, b2, vel.x);
+        pv.set(eid, b2 + 1, vel.z);
+        e.fv("beam_seen").set(eid, ch, 0f);
     }
 
     /// <summary>Give one channel up.</summary>
@@ -141,7 +166,7 @@ public static class Beams
                                     && Sight.clear(world, eye, at, Sight.LOS_STEP);
                     if (known)
                     {
-                        _sample(world, eid, ch, tid, dt);
+                        c.sample(world, i, ch, tid, dt);
                     }
                     else
                     {
@@ -153,7 +178,7 @@ public static class Beams
                         // seen again
                         float blind = c.seen[k] + dt;
                         c.seen[k] = blind;
-                        if (blind <= Defs.BEAM_MEMORY) _walk(world, eid, ch, dt);
+                        if (blind <= Defs.BEAM_MEMORY) c.walk(i, ch, dt);
                     }
                     var point = c.point_at(i, ch);
                     // a target that has walked out of the picture takes its line with
@@ -215,67 +240,6 @@ public static class Beams
     }
 
     // ---- the pieces --------------------------------------------------------
-
-    /// <summary>Refresh a channel's memory off the live hull: where its body is,
-    /// how fast it is going, and the pull those velocity samples imply (the same
-    /// measurement, on the same time constant, that a crew makes on its target).</summary>
-    private static void _sample(World world, int eid, int ch, int tid, float dt)
-    {
-        var e = world.ecs;
-        int b3 = ch * 3, b2 = ch * 2;
-        var pos = e.fv("pos").get3(tid);
-        float h = Defs.UNIT_DEFS[e.uv("etype")[tid]].height * 0.5f;
-        var vel = e.fv("vel").get3(tid);
-        // the memory is a *point* plus a velocity, exactly like a missile seeker's,
-        // so an extrapolated channel and a live one are the same thing to the aim
-        var mem = e.fv("beam_mem");
-        mem.set(eid, b3, pos.x);
-        mem.set(eid, b3 + 1, pos.y + h);
-        mem.set(eid, b3 + 2, pos.z);
-        var bvel = e.fv("beam_vel");
-        bvel.set(eid, b3, vel.x);
-        bvel.set(eid, b3 + 1, vel.y);
-        bvel.set(eid, b3 + 2, vel.z);
-        var pv = e.fv("beam_pv");
-        float px = pv.get(eid, b2), pz = pv.get(eid, b2 + 1);
-        if (dt > 0f)
-        {
-            float ax = (vel.x - px) / dt, az = (vel.z - pz) / dt;
-            if (ax * ax + az * az < 625f)      // 25 m/s^2 is a teleport, not a pull
-            {
-                float k = 1f - MathF.Exp(-dt / Defs.BEAM_ACCEL_TAU);
-                var acc = e.fv("beam_acc");
-                float ox = acc.get(eid, b2), oz = acc.get(eid, b2 + 1);
-                acc.set(eid, b2, ox + (ax - ox) * k);
-                acc.set(eid, b2 + 1, oz + (az - oz) * k);
-            }
-        }
-        pv.set(eid, b2, vel.x);
-        pv.set(eid, b2 + 1, vel.z);
-        e.fv("beam_seen").set(eid, ch, 0f);
-    }
-
-    /// <summary>Walk a blinded channel forward one tick: the point at the velocity,
-    /// the velocity at the pull it was measured making - and only for as long as
-    /// that pull is worth trusting (`FireControl.ACCEL_S`, the same second every
-    /// gun in the game leads on).  A measurement of a hull nobody can see stops
-    /// being a measurement; carried for ever it curves a memory that should be a
-    /// straight line, which is metres of error over a two-second screen.</summary>
-    private static void _walk(World world, int eid, int ch, float dt)
-    {
-        var e = world.ecs;
-        int b3 = ch * 3, b2 = ch * 2;
-        var mem = e.fv("beam_mem");
-        var bvel = e.fv("beam_vel");
-        var acc = e.fv("beam_acc");
-        float trust = e.fv("beam_seen").get(eid, ch) <= FireControl.ACCEL_S ? 1f : 0f;
-        float ax = acc.get(eid, b2) * trust, az = acc.get(eid, b2 + 1) * trust;
-        mem.set(eid, b3, mem.get(eid, b3) + bvel.get(eid, b3) * dt);
-        mem.set(eid, b3 + 1, mem.get(eid, b3 + 1) + bvel.get(eid, b3 + 1) * dt);
-        mem.set(eid, b3 + 2, mem.get(eid, b3 + 2) + bvel.get(eid, b3 + 2) * dt);
-        bvel.set(eid, b3, bvel.get(eid, b3) + ax * dt);
-        bvel.set(eid, b3 + 2, bvel.get(eid, b3 + 2) + az * dt);
-    }
 
     /// <summary>Whether a point is inside the sight head's own window about the
     /// line it is looking down.</summary>
@@ -421,12 +385,13 @@ public sealed class LauncherColumns : Columns<int>
     public Archetype arch = null!;
     public int[] tgt = null!;
     public float[] age = null!, seen = null!, mem = null!, mvel = null!, macc = null!;
+    public float[] pv = null!;
     public byte[] ok = null!, lit = null!, faction = null!;
 
     public static readonly string[] names =
     {
         "beam_tgt", "beam_age", "beam_seen", "beam_ok", "beam_lit",
-        "beam_mem", "beam_vel", "beam_acc", "faction",
+        "beam_mem", "beam_vel", "beam_acc", "beam_pv", "faction",
     };
 
     /// <summary>Lanes per row: a channel's flag, and (three or two floats each) its
@@ -444,6 +409,59 @@ public sealed class LauncherColumns : Columns<int>
     public Vec3 tacc_at(int i, int ch) => new(macc[i * ACC_STRIDE + ch * 2], 0f,
                                               macc[i * ACC_STRIDE + ch * 2 + 1]);
 
+    /// <summary>Refresh a channel's memory off the live hull: where its body is, how
+    /// fast it is going, and the pull those velocity samples imply (the same
+    /// measurement, on the same time constant, that a crew makes on its target).</summary>
+    public void sample(World world, int i, int ch, int tid, float dt)
+    {
+        var e = world.ecs;
+        int m3 = i * MEM_STRIDE + ch * 3, m2 = i * ACC_STRIDE + ch * 2;
+        var pos = e.fv("pos").get3(tid);
+        float h = Defs.UNIT_DEFS[e.uv("etype")[tid]].height * 0.5f;
+        var vel = e.fv("vel").get3(tid);
+        // the memory is a *point* plus a velocity, exactly like a missile seeker's,
+        // so an extrapolated channel and a live one are the same thing to the aim
+        mem[m3] = pos.x;
+        mem[m3 + 1] = pos.y + h;
+        mem[m3 + 2] = pos.z;
+        mvel[m3] = vel.x;
+        mvel[m3 + 1] = vel.y;
+        mvel[m3 + 2] = vel.z;
+        float px = pv[m2], pz = pv[m2 + 1];
+        if (dt > 0f)
+        {
+            float ax = (vel.x - px) / dt, az = (vel.z - pz) / dt;
+            if (ax * ax + az * az < 625f)      // 25 m/s^2 is a teleport, not a pull
+            {
+                float k = 1f - MathF.Exp(-dt / Defs.BEAM_ACCEL_TAU);
+                float ox = macc[m2], oz = macc[m2 + 1];
+                macc[m2] = ox + (ax - ox) * k;
+                macc[m2 + 1] = oz + (az - oz) * k;
+            }
+        }
+        pv[m2] = vel.x;
+        pv[m2 + 1] = vel.z;
+        seen[i * LANES + ch] = 0f;
+    }
+
+    /// <summary>Walk a blinded channel forward one tick: the point at the velocity,
+    /// the velocity at the pull it was measured making - and only for as long as that
+    /// pull is worth trusting (`FireControl.ACCEL_S`, the same second every gun in the
+    /// game leads on).  A measurement of a hull nobody can see stops being a
+    /// measurement; carried for ever it curves a memory that should be a straight
+    /// line, which is metres of error over a two-second screen.</summary>
+    public void walk(int i, int ch, float dt)
+    {
+        int m3 = i * MEM_STRIDE + ch * 3, m2 = i * ACC_STRIDE + ch * 2;
+        float trust = seen[i * LANES + ch] <= FireControl.ACCEL_S ? 1f : 0f;
+        float ax = macc[m2] * trust, az = macc[m2 + 1] * trust;
+        mem[m3] += mvel[m3] * dt;
+        mem[m3 + 1] += mvel[m3 + 1] * dt;
+        mem[m3 + 2] += mvel[m3 + 2] * dt;
+        mvel[m3] += ax * dt;
+        mvel[m3 + 2] += az * dt;
+    }
+
     public LauncherColumns(Group g) : base(g) { bind(g); }
 
     public override string[] Names => names;
@@ -454,6 +472,7 @@ public sealed class LauncherColumns : Columns<int>
         tgt = g.i("beam_tgt"); age = g.f("beam_age"); seen = g.f("beam_seen");
         ok = g.u8("beam_ok"); lit = g.u8("beam_lit");
         mem = g.f("beam_mem"); mvel = g.f("beam_vel"); macc = g.f("beam_acc");
+        pv = g.f("beam_pv");
         faction = g.u8("faction");
     }
 

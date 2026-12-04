@@ -82,34 +82,28 @@ public static class Weapons
         var e = world.ecs;
         if (e.count("unit") == 0) return;
 
-        // ---- countdowns, a whole archetype at a time -----------------------
-        // Every arm counts down on its own: no row looks at another, so this is one
-        // pass per group instead of two Reads per (unit, arm).  A reload that lands
-        // on this tick refills the magazine here and keeps the arm from firing this
-        // tick, which is what the old per-entity `continue` meant.
+        // ---- countdowns ----------------------------------------------------
+        // Every arm counts down on its own: no row looks at another.  A reload that
+        // lands on this tick refills the magazine here and keeps the arm from firing
+        // this tick, which is what the old per-entity `continue` meant.
         var just_reloaded = new HashSet<int>();
-        foreach (var g in e.groups("cool", "reload_t", "mag", "ammo", "weapon"))
+        foreach (var g in e.groups(CountdownColumns.names))
         {
-            int n = g.n;
-            var cool = g.f("cool");
-            var reload_t = g.f("reload_t");
-            var mag = g.i("mag");
-            var ammo = g.i("ammo");
-            var weapon = g.u8("weapon");
-            for (int row = 0; row < n; row++)
+            var c = new CountdownColumns(g);
+            foreach (int i in c)
             {
                 for (int arm = 0; arm < 2; arm++)
                 {
-                    int k = row * 2 + arm;
-                    if (cool[k] > 0f) cool[k] = MathF.Max(0f, cool[k] - dt);
-                    if (reload_t[k] <= 0f) continue;
-                    reload_t[k] -= dt;
-                    if (reload_t[k] > 0f) continue;
-                    int take = Math.Min(MAG_OF[weapon[k]], ammo[k]);
-                    mag[k] = take;
-                    ammo[k] = ammo[k] - take;
-                    reload_t[k] = 0f;
-                    just_reloaded.Add(g.ids[row] * 2 + arm);
+                    int k = i * 2 + arm;
+                    if (c.cool[k] > 0f) c.cool[k] = MathF.Max(0f, c.cool[k] - dt);
+                    if (c.reload_t[k] <= 0f) continue;
+                    c.reload_t[k] -= dt;
+                    if (c.reload_t[k] > 0f) continue;
+                    int take = Math.Min(MAG_OF[c.weapon[k]], c.ammo[k]);
+                    c.mag[k] = take;
+                    c.ammo[k] = c.ammo[k] - take;
+                    c.reload_t[k] = 0f;
+                    just_reloaded.Add(c.ids[i] * 2 + arm);
                 }
             }
         }
@@ -477,6 +471,31 @@ public sealed class WeaponColumns : Columns<int>
         trigger_prev = g.u8("trigger_prev");
         owner = g.i("owner"); target = g.i("target");
         arm_hp = g.has("arm_hp") ? g.f("arm_hp") : null;
+    }
+
+    public override int row(int i) => i;
+}
+
+/// <summary>The countdown half of a hull's arms: how long until each may fire, how
+/// long until its reload lands, and what the reload is refilled from.  No trigger, no
+/// owner - this pass only counts down, which is why it is its own schema.
+/// </summary>
+public sealed class CountdownColumns : Columns<int>
+{
+    public float[] cool = null!, reload_t = null!;
+    public int[] mag = null!, ammo = null!;
+    public byte[] weapon = null!;
+
+    public static readonly string[] names = { "cool", "reload_t", "mag", "ammo", "weapon" };
+
+    public CountdownColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g)
+    {
+        cool = g.f("cool"); reload_t = g.f("reload_t");
+        mag = g.i("mag"); ammo = g.i("ammo"); weapon = g.u8("weapon");
     }
 
     public override int row(int i) => i;

@@ -14,6 +14,9 @@
 
 namespace Mech.Server.Systems.AI;
 
+/// <summary>A mech's crew: the crew schema narrowed to the platform with two arms on
+/// it (`arm_hp`, `mech_ai`).  The query is the whole difference - everything the pass
+/// reads is on the crew's own row.</summary>
 public sealed class MechColumns : CrewColumns
 {
     private static readonly string[] mech_names = Components.Cat(names, "arm_hp");
@@ -35,7 +38,7 @@ public static class AiFire
             {
                 // one writer for this platform's trigger, whichever job it is - and
                 // none at all at the wrench
-                if (WorkGate.busy(world, r.eid)) { r.trigger = 0; continue; }
+                if (WorkGate.busy(r.work)) { r.trigger = 0; continue; }
                 if (r.cover != 0) { intercept(world, c, r); continue; }
                 // nothing in hand and nothing remembered: nothing to shoot at
                 if (!r.has_belief) { r.trigger = 0; continue; }

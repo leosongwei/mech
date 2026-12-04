@@ -26,15 +26,18 @@ namespace Mech.Server.Systems.AI;
 
 public static class AiTaskRaid
 {
+    /// <summary>Every mech on a raiding party: the mission's row, narrowed by the tag
+    /// that says whose mission it is.</summary>
+    public static readonly string[] OnRaid = Components.Cat(AiTaskColumns.OnMech, AiTags.RAID);
+
     public static void run(World world, float dt)
     {
         var e = world.ecs;
         var stuck = e.fv("raid_stuck");
         var vel_cmd = e.fv("vel_cmd");
         var vel = e.fv("vel");
-        foreach (var g in e.groups(AiTaskColumns.OnMech))
+        foreach (var g in e.groups(OnRaid))
         {
-            if (!g.has(AiTags.RAID)) continue;
             var c = new AiTaskColumns(g);
             foreach (var t in c)
             {

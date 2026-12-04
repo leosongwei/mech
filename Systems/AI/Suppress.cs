@@ -47,61 +47,14 @@
 
 namespace Mech.Server.Systems.AI;
 
-/// <summary>A round's own columns, plus the side it belongs to (a round carries
-/// `faction`; `Flights.RoundColumns` does not need it for the flight itself).</summary>
-public sealed class WhizColumns : Flights.RoundColumns
-{
-    public byte[] fac = null!;
-
-    private static readonly string[] whiz_names = Components.Cat(names, "faction");
-    public static readonly string[] OnWhiz = whiz_names;
-
-    public WhizColumns(Group g) : base(g) { }
-
-    public override string[] Names => whiz_names;
-
-    protected override void bind(Group g)
-    {
-        base.bind(g);
-        fac = g.u8("faction");
-    }
-}
-
-/// <summary>The crews that carry a laser warning receiver, and the three wheels it
-/// writes: a near miss, a laser, a sighting.  A man has no such instrument, so a foot
-/// crew is not in this archetype at all - the component set is the type
-/// (`Core/World.cs` adds `Components.ALARM_COMPS`).</summary>
-public sealed class AlarmColumns : CrewColumns
-{
-    public float[] alarm = null!, laser = null!, tgt = null!;
-
-    private static readonly string[] alarm_names =
-        Components.Cat(Components.Cat(names, "alarm"), AiTags.CREW);
-
-    public static readonly string[] OnAlarm = alarm_names;
-
-    public AlarmColumns(Group g) : base(g) { }
-
-    public override string[] Names => alarm_names;
-
-    protected override void bind(Group g)
-    {
-        base.bind(g);
-        alarm = g.f("alarm");
-        laser = g.f("laser");
-        tgt = g.f("tgt");
-    }
-}
-
 /// <summary>One tick's tables, owned by the world and reused (`world.suppress`).
 /// Every buffer is grown on demand and never shrunk, so after the first busy minute
 /// this pass allocates nothing at all.</summary>
 public sealed class SuppressScratch
 {
-    // entity id -> crew index, plus what a crew index needs to write its own slots
+    // entity id -> crew index, plus the row a crew index writes its own slots on
     public int[] idx = Array.Empty<int>();
-    public Archetype[] arch = Array.Empty<Archetype>();
-    public int[] row = Array.Empty<int>();
+    public CrewRow[] crew = Array.Empty<CrewRow>();
     public float[] px = Array.Empty<float>(), py = Array.Empty<float>(), pz = Array.Empty<float>();
     public byte[] fac = Array.Empty<byte>();
 
@@ -125,6 +78,17 @@ public sealed class SuppressScratch
 
 public static class Suppress
 {
+    /// <summary>The crews that carry a laser warning receiver, and the three wheels it
+    /// writes: a near miss, a laser, a sighting.  A man has no such instrument, so a
+    /// foot crew is not in this query at all - the component set is the type
+    /// (`Core/World.cs` adds `Components.ALARM_COMPS`).</summary>
+    public static readonly string[] OnAlarm =
+        Components.Cat(Components.Cat(CrewColumns.names, "alarm"), AiTags.CREW);
+
+    /// <summary>Every round in the air, with the side it belongs to (a round carries
+    /// `faction`; the flight stages do not need it).</summary>
+    public static readonly string[] OnWhiz = Components.Cat(Flights.RoundColumns.names, "faction");
+
     /// <summary>m; how close a round's leg has to pass to count as a near miss.</summary>
     public const float WHIZ = 30f;
 
@@ -140,7 +104,6 @@ public static class Suppress
 
     private static readonly string[] BEAM_TGT = { "beam_tgt" };
     private static readonly string[] LOCKABLE = { "lockable" };
-    private static readonly string[] BLAST = { "blast" };
 
     public static void run(World world, float dt)
     {
@@ -182,36 +145,33 @@ public static class Suppress
         {
             int cap = Math.Max(e.alive.Length, s.idx.Length * 2);
             s.idx = new int[cap];
-            s.arch = new Archetype[cap];
-            s.row = new int[cap];
+            s.crew = new CrewRow[cap];
             s.px = new float[cap]; s.py = new float[cap]; s.pz = new float[cap];
             s.fac = new byte[cap];
         }
         Array.Fill(s.idx, -1, 0, e.alive.Length);
         bool hulls_ready = false;
 
-        foreach (var g in e.groups(AlarmColumns.OnAlarm))
+        foreach (var g in e.groups(OnAlarm))
         {
-            var c = new AlarmColumns(g);
-            for (int i = 0; i < c.n; i++)
+            var c = new CrewColumns(g);
+            foreach (var r in c)
             {
-                int eid = c.ids[i];
-                float h = Defs.UNIT_DEFS[c.etype[i]].height;
-                var centre = new Vec3(c.pos[i * 3], c.pos[i * 3 + 1] + h * 0.5f,
-                                      c.pos[i * 3 + 2]);
+                int eid = r.eid;
+                float h = Defs.UNIT_DEFS[r.etype].height;
+                var centre = r.pos + new Vec3(0f, h * 0.5f, 0f);
                 s.idx[eid] = n;
-                s.arch[n] = g.arch;
-                s.row[n] = i;
+                s.crew[n] = r;
                 s.px[n] = centre.x; s.py[n] = centre.y; s.pz[n] = centre.z;
-                s.fac[n] = c.faction[i];
+                s.fac[n] = r.faction;
                 n++;
 
-                int o = i * Wheel.SLOTS * 2;
+                int o = r.index * Wheel.SLOTS * 2;
                 uint lit_mask = 0u;              // which slots a line reached this tick
 
                 for (int d = 0; d < dn; d++)
                 {
-                    if (s.dfac[d] == c.faction[i]) continue;
+                    if (s.dfac[d] == r.faction) continue;
                     int did = s.desig[d];
                     // the channels first: the computer steers them, so `Beams` has
                     // already answered "is it on this hull" and the answer is a byte
@@ -239,28 +199,29 @@ public static class Suppress
                     if (!beam) continue;
                     var deye = eye_at(s, d);
                     int slot = Wheel.slot_of(MathF.Atan2(deye.z - centre.z, deye.x - centre.x));
-                    Wheel.paint(c.laser, i, slot, dt, PAINT_ARM);
+                    Wheel.paint(r.laser_wheel!, r.index, slot, dt, PAINT_ARM);
                     lit_mask |= 1u << slot;
                 }
                 // a slot no line reaches this tick has lost its coverage: the clock
                 // is "how long has this bearing been lit without a break"
                 for (int k = 0; k < Wheel.SLOTS; k++)
-                    if ((lit_mask & (1u << k)) == 0u) c.laser[o + k * 2] = 0f;
+                    if ((lit_mask & (1u << k)) == 0u) r.laser_wheel![o + k * 2] = 0f;
             }
         }
         if (n == 0) return;
 
         // ---- 3. the rounds that went past ------------------------------------
-        foreach (var g in e.groups(WhizColumns.OnWhiz))
+        foreach (var g in e.groups(OnWhiz))
         {
-            var c = new WhizColumns(g);
-            for (int i = 0; i < c.n; i++)
+            var c = new Flights.RoundColumns(g);
+            var fac = g.u8("faction");
+            foreach (var r in c)
             {
-                if (c.life[i] <= 0f) continue;              // no battery or wire left
-                byte ff = c.fac[i];
-                var end = new Vec3(c.pos[i * 3], c.pos[i * 3 + 1], c.pos[i * 3 + 2]);
-                var start = new Vec3(c.prev[i * 3], c.prev[i * 3 + 1], c.prev[i * 3 + 2]);
-                float vx = c.vel[i * 3], vz = c.vel[i * 3 + 2];
+                if (r.life <= 0f) continue;                 // no battery or wire left
+                byte ff = fac[r.index];
+                var end = r.pos;
+                var start = r.prev;
+                float vx = r.vel.x, vz = r.vel.z;
                 float flat = vx * vx + vz * vz;
                 // the bearing the fire came from is the round's own reverse bearing,
                 // which needs a horizontal velocity to mean anything: a top attack
@@ -278,31 +239,33 @@ public static class Suppress
                     var hull = new Vec3(s.px[who], s.py[who], s.pz[who]);
                     if (_miss(start, end, hull) > WHIZ) continue;
                     float bearing = flat > 1f ? yaw : MathF.Atan2(start.z - hull.z, start.x - hull.x);
-                    Wheel.mark(s.arch[who].f("alarm"), s.row[who],
-                               Wheel.slot_of(bearing), Wheel.ALARM_LIFE, Wheel.BULLET_W);
+                    s.crew[who].mark_alarm(Wheel.slot_of(bearing), Wheel.ALARM_LIFE,
+                                           Wheel.BULLET_W);
                 }
             }
         }
 
         // ---- 4. the bursts ---------------------------------------------------
-        int bl = e.query_into(BLAST, ref s.blasts);
-        for (int b = 0; b < bl; b++)
+        foreach (var g in e.groups(BlastColumns.names))
         {
-            int bid = s.blasts[b];
-            var p = e.fv("pos").get3(bid);
-            byte bf = e.uv("faction")[bid];
-            var (ci, cj) = grid.cell_of(p.x, p.z);
-            int bn = grid.box_into(ci, cj, (int)(HEAR * grid.inv) + 1,
-                                   ref s.box_ids, ref s.box_pos);
-            for (int k = 0; k < bn; k++)
+            var c = new BlastColumns(g);
+            foreach (var b in c)
             {
-                int id = s.box_ids[k];
-                int who = id < s.idx.Length ? s.idx[id] : -1;
-                if (who < 0 || s.fac[who] == bf) continue;
-                float dx = p.x - s.px[who], dy = p.y - s.py[who], dz = p.z - s.pz[who];
-                if (MathF.Sqrt(dx * dx + dy * dy + dz * dz) > HEAR) continue;
-                Wheel.mark(s.arch[who].f("alarm"), s.row[who],
-                           Wheel.slot_of(MathF.Atan2(dz, dx)), Wheel.ALARM_LIFE, Wheel.BLAST_W);
+                var p = b.pos;
+                byte bf = b.faction;
+                var (ci, cj) = grid.cell_of(p.x, p.z);
+                int bn = grid.box_into(ci, cj, (int)(HEAR * grid.inv) + 1,
+                                       ref s.box_ids, ref s.box_pos);
+                for (int k = 0; k < bn; k++)
+                {
+                    int id = s.box_ids[k];
+                    int who = id < s.idx.Length ? s.idx[id] : -1;
+                    if (who < 0 || s.fac[who] == bf) continue;
+                    float dx = p.x - s.px[who], dy = p.y - s.py[who], dz = p.z - s.pz[who];
+                    if (MathF.Sqrt(dx * dx + dy * dy + dz * dz) > HEAR) continue;
+                    s.crew[who].mark_alarm(Wheel.slot_of(MathF.Atan2(dz, dx)),
+                                           Wheel.ALARM_LIFE, Wheel.BLAST_W);
+                }
             }
         }
     }

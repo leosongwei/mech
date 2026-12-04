@@ -24,12 +24,11 @@ public static class Vehicle
         foreach (var g in world.ecs.groups(MoveColumns.OnVehicle))
         {
             var c = new MoveColumns(g);
-            bool crew = g.has(AiTags.CREW);
             foreach (var r in c)
             {
                 float top = Defs.UNIT_DEFS[r.etype].speed;
-                float speed = crew ? r.nav_speed : 0f;
-                if (!crew)
+                float speed = r.crew ? r.nav_speed : 0f;
+                if (!r.crew)
                 {
                     // a puppet's carrier: its command is already in `vel_cmd`
                 }

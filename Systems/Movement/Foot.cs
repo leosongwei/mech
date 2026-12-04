@@ -18,10 +18,10 @@ public static class Foot
         {
             var c = new MoveColumns(g);
             // a crew's man walks on the order it was given; a puppet's command is
-            // whatever its own owner wrote (`crew: false` = no `ai_crew`, and the
-            // archetype says so once per group).  The legs follow the command either
-            // way - that is the man, not the crew.
-            if (g.has(AiTags.CREW)) foreach (var r in c) Drive.legs(world, r, dt);
+            // whatever its own owner wrote (`r.crew` is the archetype's answer, read
+            // once per group).  The legs follow the command either way - that is the
+            // man, not the crew.
+            foreach (var r in c) if (r.crew) Drive.legs(world, r, dt);
             Integrate.turn_legs(c, dt);
             foreach (var r in c)
             {

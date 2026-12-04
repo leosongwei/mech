@@ -36,19 +36,17 @@ public static class AiTaskQueue
             var c = new AiTaskColumns(g);
             foreach (var t in c)
             {
-                int i = t.index;
-                if (c.kind[i] != TaskKind.NONE && TaskFlag.has(c.flags[i], TaskFlag.DONE))
+                if (t.kind != TaskKind.NONE && t.done)
                 {
                     // the task in hand named what came after it (a supply's follow-up
                     // leg, a raider's next town): that record joins the queue before
                     // the slot is emptied
-                    if (c.next_kind[i] != TaskKind.NONE)
-                        enqueue(t, Record.of(c.next_kind[i], c.next_town[i],
-                                             c.next_x[i], c.next_z[i],
-                                             c.next_progress[i], c.next_limit[i]));
+                    if (t.next_kind != TaskKind.NONE)
+                        enqueue(t, Record.of(t.next_kind, t.next_town, t.next_x, t.next_z,
+                                             t.next_progress, t.next_limit));
                     clear(world, t);
                 }
-                if (c.kind[i] == TaskKind.NONE) pop(t);
+                if (t.kind == TaskKind.NONE) pop(t);
             }
         }
     }

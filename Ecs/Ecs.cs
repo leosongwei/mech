@@ -900,28 +900,6 @@ public sealed class ECS
         return outv;
     }
 
-    /// <summary>(rows, archetype index) for a flat id list: the door for a loop
-    /// that keeps an id list and wants buffer access off one resolution.</summary>
-    public void locate(int[] ids, out int[] rows, out int[] arch)
-    {
-        rows = new int[ids.Length];
-        arch = new int[ids.Length];
-        for (int k = 0; k < ids.Length; k++)
-        {
-            int eid = ids[k];
-            if (eid >= 0 && eid < _high)
-            {
-                rows[k] = _row[eid];
-                arch[k] = alive[eid] ? _arch[eid] : -1;
-            }
-            else
-            {
-                rows[k] = 0;
-                arch[k] = -1;
-            }
-        }
-    }
-
     /// <summary>The non-empty archetypes owning all of `names`, buffers hoisted.
     ///
     /// Iterating these walks rows `0..n-1` with no per-row component test: the

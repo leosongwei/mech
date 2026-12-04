@@ -80,117 +80,77 @@ public static class Weapons
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        var ids = world.units();
-        if (ids.Length == 0) return;
+        if (e.count("unit") == 0) return;
 
-        // ---- countdowns, a whole archetype at a time -----------------------
-        // Every arm counts down on its own: no row looks at another, so this is one
-        // pass per group instead of two Reads per (unit, arm).  A reload that lands
-        // on this tick refills the magazine here and keeps the arm from firing this
-        // tick, which is what the old per-entity `continue` meant.
+        // ---- countdowns ----------------------------------------------------
+        // Every arm counts down on its own: no row looks at another.  A reload that
+        // lands on this tick refills the magazine here and keeps the arm from firing
+        // this tick, which is what the old per-entity `continue` meant.
         var just_reloaded = new HashSet<int>();
-        foreach (var g in e.groups("cool", "reload_t", "mag", "ammo", "weapon"))
+        foreach (var g in e.groups(CountdownColumns.names))
         {
-            int n = g.n;
-            var cool = g.f("cool");
-            var reload_t = g.f("reload_t");
-            var mag = g.i("mag");
-            var ammo = g.i("ammo");
-            var weapon = g.u8("weapon");
-            for (int row = 0; row < n; row++)
+            var c = new CountdownColumns(g);
+            foreach (var r in c)
             {
                 for (int arm = 0; arm < 2; arm++)
-                {
-                    int k = row * 2 + arm;
-                    if (cool[k] > 0f) cool[k] = MathF.Max(0f, cool[k] - dt);
-                    if (reload_t[k] <= 0f) continue;
-                    reload_t[k] -= dt;
-                    if (reload_t[k] > 0f) continue;
-                    int take = Math.Min(MAG_OF[weapon[k]], ammo[k]);
-                    mag[k] = take;
-                    ammo[k] = ammo[k] - take;
-                    reload_t[k] = 0f;
-                    just_reloaded.Add(g.ids[row] * 2 + arm);
-                }
+                    if (r.tick(arm, dt)) just_reloaded.Add(r.eid * 2 + arm);
             }
         }
 
         // ---- firing -------------------------------------------------------
-        var trigger = e.uv("trigger");
-        var trigger_prev = e.uv("trigger_prev");
-        var owner = e.iv("owner");
-        // the AI's own target (`Systems/AI/Sense.cs` writes it): what a lock weapon on a
-        // hull nobody is driving takes its lock from
-        var ai_target = e.iv("target");
-        e.locate(ids, out int[] rows, out int[] archs);
-
-        for (int k = 0; k < ids.Length; k++)
+        // One row per hull, its two arms at `i * 2 + arm`: what the trigger asks for,
+        // what the arm holds, and what it was holding last tick.  The pull itself is
+        // `pull` - spending ammunition and making a round are that function's, and
+        // they stay serial.
+        foreach (var g in e.groups(WeaponColumns.names))
         {
-            int eid = ids[k];
-            int ai = archs[k];
-            int row = rows[k];
-            if (ai < 0) continue;
-            var a = e.archetypes[ai];
-            int trig = trigger[eid];
-            if (trig == 0)
+            var c = new WeaponColumns(g);
+            foreach (var r in c)
             {
-                // nothing is being asked for: still drop the edge state (a released
-                // trigger is what re-arms a semi automatic arm) and move on
-                if (trigger_prev[eid] != 0) trigger_prev[eid] = 0;
-                continue;
-            }
-            for (int arm = 0; arm < 2; arm++)
-            {
-                int c = row * 2 + arm;
-                if (a.f("reload_t")[c] > 0f) continue;     // still reloading
-                if (just_reloaded.Count > 0 && just_reloaded.Contains(eid * 2 + arm))
-                    continue;                              // finished this very tick
-                int wid = a.u8("weapon")[c];
-                if (wid == Defs.WID_NONE) continue;
-                if (((trig >> arm) & 1) == 0) continue;
-                if (a.has("arm_hp") && a.f("arm_hp")[c] <= 0f) continue;  // shot off
-                var wd = Defs.WEAPONS[wid];
-                // semi automatic arms fire once per pull: the trigger has to be
-                // released and pressed again, holding it does nothing
-                if (wd.semi != 0 && ((trigger_prev[eid] >> arm) & 1) != 0) continue;
-                if (a.i("mag")[c] <= 0)
+                int trig = r.trigger;
+                if (trig == 0)
                 {
-                    if (a.i("ammo")[c] > 0) a.f("reload_t")[c] = wd.reload;
+                    // nothing is being asked for: still drop the edge state (a released
+                    // trigger is what re-arms a semi automatic arm) and move on
+                    if (r.trigger_prev != 0) r.trigger_prev = 0;
                     continue;
                 }
-                // a hair of float dust left over from the tick subtraction must not
-                // cost a whole tick: 600 rpm on a 30 Hz clock is exactly 3 ticks,
-                // and 0.1 - 3 * dt rounds to a positive 1e-9
-                if (a.f("cool")[c] > 1e-4f) continue;
-                // `@lock` 1 is a weapon that has to be given a hull before it can be
-                // fired ("lock on, then launch"); 2 is one that takes the lock when
-                // there is one and flies without it otherwise, which is what the
-                // loitering munition is for.  0 is a gun
-                int target = -1;
-                if (wd.@lock != 0)
+                for (int arm = 0; arm < 2; arm++)
                 {
-                    if (world.players.TryGetValue(owner[eid], out var owner_pl))
+                    if (!r.pulling((byte)trig, arm)) continue;
+                    if (!r.ready(arm, just_reloaded.Contains(r.eid * 2 + arm))) continue;
+                    int wid = r.wid(arm);
+                    var wd = Defs.WEAPONS[wid];
+                    // `@lock` 1 is a weapon that has to be given a hull before it can be
+                    // fired ("lock on, then launch"); 2 is one that takes the lock when
+                    // there is one and flies without it otherwise, which is what the
+                    // loitering munition is for.  0 is a gun
+                    int target = -1;
+                    if (wd.@lock != 0)
                     {
-                        // the pilot's own lock (`Systems/Locking.cs`): a line already
-                        // held, or the hull under his cross - which this shot then
-                        // claims a line for (`fire` below)
-                        Locking.pick(world, eid, wd, owner_pl, out target);
-                        if (target < 0 && wd.@lock == 1) continue;
+                        if (world.players.TryGetValue(r.owner, out var owner_pl))
+                        {
+                            // the pilot's own lock (`Systems/Locking.cs`): a line already
+                            // held, or the hull under his cross - which this shot then
+                            // claims a line for (`fire` below)
+                            Locking.pick(world, r.eid, wd, owner_pl, out target);
+                            if (target < 0 && wd.@lock == 1) continue;
+                        }
+                        else
+                        {
+                            // an AI crew has no seeker display to watch: its sight is
+                            // already on the hull it is engaging (the trigger waits for
+                            // the bore), so the round leaves the rack holding that lock
+                            int tid = r.belief;
+                            if (tid >= 0 && e.is_alive(tid)) target = tid;
+                            else if (wd.@lock == 1) continue;
+                            else target = -1;
+                        }
                     }
-                    else
-                    {
-                        // an AI crew has no seeker display to watch: its sight is
-                        // already on the hull it is engaging (the trigger waits for
-                        // the bore), so the round leaves the rack holding that lock
-                        int tid = ai_target[eid];
-                        if (tid >= 0 && e.is_alive(tid)) target = tid;
-                        else if (wd.@lock == 1) continue;
-                        else target = -1;
-                    }
+                    if (!pull(world, r.eid, arm, wid, wd, target, orbit: null)) continue;
                 }
-                if (!pull(world, eid, arm, wid, wd, target, orbit: null)) continue;
+                r.trigger_prev = (byte)trig;
             }
-            trigger_prev[eid] = (byte)trig;
         }
     }
 
@@ -448,5 +408,158 @@ public static class Weapons
         var pos = world.ecs.fv("pos").get3(eid);
         if (MathUtil.dist2d(pos.x, pos.z, x, z) > Defs.DRONE_REACH * 1.05f) return null;
         return new Vec3(x, 0f, z);
+    }
+}
+
+/// <summary>The arms of one hull, and the trigger that asks them to fire: what each
+/// arm carries, what is left of it, its cooldown and reload, whether it is still
+/// bolted on, and whose lock a missile weapon takes.  Two arms per row.
+/// </summary>
+public sealed class WeaponColumns : Columns<WeaponRow>
+{
+    public float[] cool = null!, reload_t = null!;
+    public int[] mag = null!, ammo = null!;
+    public byte[] weapon = null!, trigger = null!, trigger_prev = null!;
+    public int[] owner = null!, target = null!;
+    /// <summary>Bound where the hull owns arms; null for a man or a carrier.</summary>
+    public float[]? arm_hp;
+
+    public static readonly string[] names =
+    {
+        "unit", "weapon", "cool", "reload_t", "mag", "ammo",
+        "trigger", "trigger_prev", "owner", "target",
+    };
+
+    public WeaponColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g)
+    {
+        cool = g.f("cool"); reload_t = g.f("reload_t");
+        mag = g.i("mag"); ammo = g.i("ammo");
+        weapon = g.u8("weapon"); trigger = g.u8("trigger");
+        trigger_prev = g.u8("trigger_prev");
+        owner = g.i("owner"); target = g.i("target");
+        arm_hp = g.has("arm_hp") ? g.f("arm_hp") : null;
+    }
+
+    public override WeaponRow row(int i) => new WeaponRow(this, i);
+}
+
+/// <summary>One hull's arms and the pull that asks them to fire.  Each arm is a lane
+/// pair (`arm * 2`), and the questions the firing pass asks are the row's own.
+/// </summary>
+public readonly struct WeaponRow : IRow<WeaponColumns>
+{
+    private readonly WeaponColumns _c;
+    public readonly int i;
+
+    public WeaponRow(WeaponColumns c, int i) { _c = c; this.i = i; }
+
+    public WeaponColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    /// <summary>The trigger bits: bit 0 the left arm, bit 1 the right.</summary>
+    public byte trigger => _c.trigger[i];
+    /// <summary>Last tick's bits: a released trigger is what re-arms a semi automatic
+    /// arm, so the edge is part of the state.</summary>
+    public ref byte trigger_prev => ref _c.trigger_prev[i];
+
+    /// <summary>The pilot this hull belongs to, or -1 for a machine nobody flies.</summary>
+    public int owner => _c.owner[i];
+    /// <summary>The AI's own belief (`Systems/AI/Sense.cs`): what a lock weapon on a
+    /// hull nobody is driving takes its lock from.</summary>
+    public int belief => _c.target[i];
+
+    /// <summary>Which weapon this arm carries.</summary>
+    public int wid(int arm) => _c.weapon[i * 2 + arm];
+
+    /// <summary>Whether the trigger asks this arm to fire this tick.</summary>
+    public bool pulling(byte trig, int arm) => ((trig >> arm) & 1) != 0;
+
+    /// <summary>Whether this arm answers the pull: not reloading, loaded, not shot
+    /// off, off cooldown, and not still holding an edge a semi automatic arm has
+    /// already spent.  An empty magazine with a drum behind it starts the reload here,
+    /// which is why the question is the row's and not the loop's.</summary>
+    public bool ready(int arm, bool just_reloaded)
+    {
+        int k = i * 2 + arm;
+        if (_c.reload_t[k] > 0f) return false;                 // still reloading
+        if (just_reloaded) return false;                       // finished this very tick
+        int wid = _c.weapon[k];
+        if (wid == Defs.WID_NONE) return false;
+        if (_c.arm_hp is not null && _c.arm_hp[k] <= 0f) return false;   // shot off
+        var wd = Defs.WEAPONS[wid];
+        // semi automatic arms fire once per pull: the trigger has to be released and
+        // pressed again, holding it does nothing
+        if (wd.semi != 0 && ((_c.trigger_prev[i] >> arm) & 1) != 0) return false;
+        if (_c.mag[k] <= 0)
+        {
+            if (_c.ammo[k] > 0) _c.reload_t[k] = wd.reload;
+            return false;
+        }
+        // a hair of float dust left over from the tick subtraction must not cost a
+        // whole tick: 600 rpm on a 30 Hz clock is exactly 3 ticks, and 0.1 - 3 * dt
+        // rounds to a positive 1e-9
+        return !(_c.cool[k] > 1e-4f);
+    }
+}
+
+/// <summary>The countdown half of a hull's arms: how long until each may fire, how
+/// long until its reload lands, and what the reload is refilled from.  No trigger, no
+/// owner - this pass only counts down, which is why it is its own schema.
+/// </summary>
+public sealed class CountdownColumns : Columns<CountdownRow>
+{
+    public float[] cool = null!, reload_t = null!;
+    public int[] mag = null!, ammo = null!;
+    public byte[] weapon = null!;
+
+    public static readonly string[] names = { "cool", "reload_t", "mag", "ammo", "weapon" };
+
+    public CountdownColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g)
+    {
+        cool = g.f("cool"); reload_t = g.f("reload_t");
+        mag = g.i("mag"); ammo = g.i("ammo"); weapon = g.u8("weapon");
+    }
+
+    public override CountdownRow row(int i) => new CountdownRow(this, i);
+}
+
+/// <summary>The countdown half of a hull's arms: how long until each may fire, how
+/// long until its reload lands, and what the reload is refilled from.  No trigger and
+/// no owner, which is why it is its own schema.</summary>
+public readonly struct CountdownRow : IRow<CountdownColumns>
+{
+    private readonly CountdownColumns _c;
+    public readonly int i;
+
+    public CountdownRow(CountdownColumns c, int i) { _c = c; this.i = i; }
+
+    public CountdownColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    /// <summary>One tick of both arms.  True for an arm whose reload landed on this
+    /// tick: the magazine is refilled here and the arm keeps off the trigger for the
+    /// rest of it.</summary>
+    public bool tick(int arm, float dt)
+    {
+        int k = i * 2 + arm;
+        if (_c.cool[k] > 0f) _c.cool[k] = MathF.Max(0f, _c.cool[k] - dt);
+        if (_c.reload_t[k] <= 0f) return false;
+        _c.reload_t[k] -= dt;
+        if (_c.reload_t[k] > 0f) return false;
+        int take = Math.Min(Weapons.MAG_OF[_c.weapon[k]], _c.ammo[k]);
+        _c.mag[k] = take;
+        _c.ammo[k] -= take;
+        _c.reload_t[k] = 0f;
+        return true;
     }
 }

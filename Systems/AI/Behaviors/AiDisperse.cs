@@ -32,8 +32,8 @@ public static class AiDisperse
             var c = new MechColumns(g);
             foreach (var r in c)
             {
-                if (WorkGate.busy(world, r.eid)) continue;
-                if (!_has_loiter(world, r, out int arm)) continue;
+                if (WorkGate.busy(r.work)) continue;
+                if (!_has_loiter(r, out int arm)) continue;
                 bool batch = false;
                 var row = r.index;
                 if (g.has("ai_task_kind"))
@@ -58,14 +58,14 @@ public static class AiDisperse
 
     /// <summary>Is there an arm that carries the loitering munition and still has the
     /// metal to launch it?</summary>
-    private static bool _has_loiter(World world, CrewRow r, out int arm)
+    private static bool _has_loiter(CrewRow r, out int arm)
     {
         for (arm = 0; arm < 2; arm++)
         {
             if (r.weapon_at(arm) != Defs.WID_LOITER) continue;
             if (r.mag_at(arm) <= 0) continue;
             if (r.arm_hp_at(arm) <= 0f) continue;
-            if (world.ecs.fv("cool").get(r.eid, arm) > 1e-4f) continue;
+            if (r.cool_at(arm) > 1e-4f) continue;
             return true;
         }
         return false;
@@ -82,34 +82,6 @@ public static class AiDisperse
         world.emit("drone", ("x", town.x), ("y", 0f), ("z", town.z),
                    ("faction", r.faction), ("eid", r.eid));
         return true;
-    }
-
-    /// <summary>Does this hull still carry a loitering arm at all?  A task that has
-    /// launched its whole snapshot and one whose arms are gone are different answers,
-    /// and the second one ends the task as failed.</summary>
-    public static bool has_arm(World world, int eid)
-    {
-        var e = world.ecs;
-        for (int arm = 0; arm < 2; arm++)
-        {
-            if (e.uv("weapon").get(eid, arm) != Defs.WID_LOITER) continue;
-            if (e.fv("arm_hp").get(eid, arm) <= 0f) continue;
-            return true;
-        }
-        return false;
-    }
-
-    /// <summary>...and is there a round left in the one it does carry?</summary>
-    public static bool has_round(World world, int eid)
-    {
-        var e = world.ecs;
-        for (int arm = 0; arm < 2; arm++)
-        {
-            if (e.uv("weapon").get(eid, arm) != Defs.WID_LOITER) continue;
-            if (e.iv("mag").get(eid, arm) + e.iv("ammo").get(eid, arm) <= 0) continue;
-            return true;
-        }
-        return false;
     }
 
     /// <summary>The town this machine should deny, or null: the nearest one the other

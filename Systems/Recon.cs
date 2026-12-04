@@ -38,9 +38,27 @@ public static class Recon
 {
     private static readonly ILogger log = MechLog.get("mech.munition");
 
-    /// <summary>The rounds that search for themselves: a loitering munition.</summary>
-    public static readonly string[] OnRecon =
-        Components.Cat(SeekerColumns.OnSeeker, "orbit", "drone");
+    /// <summary>The rounds that search for themselves: a loitering munition, plus the two
+    /// centres it circles and has circled.  `OnRecon` is that set.</summary>
+    public sealed class ReconColumns : SeekerColumns
+    {
+        public float[] orbit = null!, orbit_act = null!;
+
+        /// <summary>What a self-searching round owns: the seeker's columns and the two
+        /// loiter centres.</summary>
+        public static readonly string[] OnRecon =
+            Components.Cat(OnSeeker, "orbit", "orbit_act", "drone");
+
+        public ReconColumns(Group g) : base(g) { }
+
+        public override string[] Names => OnRecon;
+
+        protected override void bind(Group g)
+        {
+            base.bind(g);
+            orbit = g.f("orbit"); orbit_act = g.f("orbit_act");
+        }
+    }
 
     /// <summary>The shared scan's output, reused: one round at a time.</summary>
     private static Cand[] _cand = new Cand[32];
@@ -48,17 +66,15 @@ public static class Recon
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        foreach (var g in e.groups(OnRecon))
+        foreach (var g in e.groups(ReconColumns.OnRecon))
         {
-            var c = new SeekerColumns(g);
+            var c = new ReconColumns(g);
             var s = new SightColumns(g);
-            var orbit = g.f("orbit");
-            var act = g.f("orbit_act");
             for (int i = 0; i < c.n; i++)
             {
                 if (!Flights.flying(c.hit_t[i])) continue;
-                if (c.target[i] >= 0) { _follow(world, c, orbit, act, i); continue; }
-                if (c.has_mem(i)) _recentre(world, c, orbit, i);
+                if (c.target[i] >= 0) { _follow(world, c, i); continue; }
+                if (c.has_mem(i)) _recentre(world, c, i);
                 _report(world, c, s, i);
             }
         }
@@ -67,28 +83,27 @@ public static class Recon
     /// <summary>The hull this round is going to: both centres stand on it.  They are not
     /// moved by `Systems/Spacing.cs` while it holds a hull, so what they say when the hull
     /// dies is exactly where it died.</summary>
-    private static void _follow(World world, SeekerColumns c, float[] orbit, float[] act,
-                                int i)
+    private static void _follow(World world, ReconColumns c, int i)
     {
         int tid = c.target[i];
         if (!world.ecs.is_alive(tid)) return;
         var deck = Head.deck(world, tid);
-        orbit[i * 3] = act[i * 3] = deck.x;
-        orbit[i * 3 + 1] = act[i * 3 + 1] = 0f;
-        orbit[i * 3 + 2] = act[i * 3 + 2] = deck.z;
+        c.orbit[i * 3] = c.orbit_act[i * 3] = deck.x;
+        c.orbit[i * 3 + 1] = c.orbit_act[i * 3 + 1] = 0f;
+        c.orbit[i * 3 + 2] = c.orbit_act[i * 3 + 2] = deck.z;
     }
 
     /// <summary>The hull is gone: circle the spot it was last believed to be on, and
     /// forget it, so the head goes back to sweeping.</summary>
-    private static void _recentre(World world, SeekerColumns c, float[] orbit, int i)
+    private static void _recentre(World world, ReconColumns c, int i)
     {
         var mem = c.mem_at(i);
         if (log.IsEnabled(LogLevel.Debug))
             log.LogDebug("munition {pid} has no hull any more: circling the place it was"
                          + " last seen, ({x:0},{z:0})", c.ids[i], mem.x, mem.z);
-        orbit[i * 3] = mem.x;
-        orbit[i * 3 + 1] = 0f;
-        orbit[i * 3 + 2] = mem.z;
+        c.orbit[i * 3] = mem.x;
+        c.orbit[i * 3 + 1] = 0f;
+        c.orbit[i * 3 + 2] = mem.z;
         for (int k = 0; k < 3; k++) { c.mem[i * 3 + k] = 0f; c.memv[i * 3 + k] = 0f; }
         c.stare[i] = 0;
     }

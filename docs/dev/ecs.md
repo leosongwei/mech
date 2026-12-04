@@ -1,4 +1,4 @@
-# ECS：存储、三扇门与不变式
+# ECS：存储、两扇门与不变式
 
 > **读者**：维护者（写后端系统的人）
 > **一句话**：archetype ECS 怎么存、怎么读写才不慢，以及四条不许破的不变式（组件集定死、
@@ -16,7 +16,7 @@
 | 地址 | 是什么 | 谁用 |
 | --- | --- | --- |
 | `eid`（实体 id） | 系统的货币：查询返回它、组件里存它、线上发它 | 所有系统、`View`、`slot()` |
-| `archetype` | 组件集相同的一组实体的存储体 | `groups()`、`locate()` |
+| `archetype` | 组件集相同的一组实体的存储体 | `groups()` |
 | `row` | 实体在它自己 archetype 里的行号 | `a.f("pos")[row * 3 + 0..2]` |
 
 `eid` 不再是存储地址：`ECS._arch[eid]` / `ECS._row[eid]` 把它翻成 (archetype, row)，
@@ -92,7 +92,7 @@ Defs.UNIT_DEFS[Defs.ETYPE_MECH].tags   // unit, combat, lockable, moves, designa
 `unit` / `faction` / `etype` 都没有，武器、AI、占点、碰撞全都看不见它。`ecs.has(eid, "arms")`、
 `"designator"` 这类组件测试是唯一允许的"类型判断"。
 
-## 5. 三扇门：对 buffer 写
+## 5. 两扇门：对 buffer 写
 
 系统独立地积分一批实体时，**走 archetype 的缓冲**，不是走 `View`：
 
@@ -107,6 +107,14 @@ foreach (var g in e.groups(RoundColumns.names)) {
 
 活行一定拥有全集，所以**不需要测试实体**。`World.update` 里的移动、倒计时、腿的转动都是这个形状。
 
+一个 schema 的 `Names` 同时是**查询集合**与**绑定集合**：它覆盖这个 pass 无条件读取的每一个组件，
+可选组件（`arm_hp`、`tgt`）用 `Group.has()` 判断后绑定为 null。因此"哪些实体在这一趟里"由组件集
+回答，行内只读自己的缓冲——`View` 只留给真正的散读（目标的位置、发射机的通道这类跨实体读取）。
+
+一个 pass 需要两套组件时，它绑两套 schema 走同一个 `Group`：两个列对象共享这个 `Group` 的行号，
+`crew.row(t)` 就是 `t` 那台机体的另一半（查询取两者的并集）。这是 `Systems/AI/Behaviors/AiMove.cs`
+的形状——任务的行说它是谁，乘员的行替它回答。
+
 ### `ecs.slot(eid)` → 单个实体的 `(archetype, row)`
 
 一个实体要碰很多组件时用一次查表换掉一遍 `View` 往返：
@@ -120,10 +128,6 @@ float t = a.f("first_hit_t")[row];
 ```
 
 热路径上还有 `ecs.row_f(eid, "pos", out row)` / `row_i`：直接拿缓冲 + 行号。
-
-### `ecs.locate(ids, out rows, out arch)` → 一次解析一张 id 表
-
-循环要保留 id 表又要缓冲访问时用：`arch[k]` 为 -1 表示该 id 已死。
 
 ## 6. `View`：散读的门，带注册默认值
 

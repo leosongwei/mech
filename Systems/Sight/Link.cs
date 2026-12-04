@@ -31,12 +31,12 @@ public static class Link
         var etype = e.uv("etype");
         int[] ids = Array.Empty<int>();
         float[] points = Array.Empty<float>();
-        foreach (var g in e.groups(SenseColumns.OnSense))
+        foreach (var g in e.groups(Sense.OnSense))
         {
-            var c = new SenseColumns(g);
+            var c = new CrewColumns(g);
             foreach (var r in c)
             {
-                if (c.tgt is null || r.timer > 0f || !Crew.fires_on_link(r)) continue;
+                if (r.sight_wheel is null || r.timer > 0f || !Crew.fires_on_link(r)) continue;
                 var own = Defs.UNIT_DEFS[r.etype];
                 var want = own.targets;
                 float range = Math.Min(own.sight, Datalink.RANGE);
@@ -66,8 +66,8 @@ public static class Link
                     var at = new Vec3(tpos.x, tpos.y + h * Head.CAST_FRAC, tpos.z);
                     if (Visibility.source(world, r.eye, r.faction, target, at)
                         != VisibilitySource.Datalink) continue;
-                    Wheel.mark(c.tgt, r.index, Wheel.slot_of(MathF.Atan2(dz, dx)),
-                               Wheel.TGT_LIFE, Wheel.TGT_W * worth * Sense.DATALINK_THREAT);
+                    r.mark_sighting(MathF.Atan2(dz, dx), Wheel.TGT_LIFE,
+                                    Wheel.TGT_W * worth * Sense.DATALINK_THREAT);
                 }
             }
         }

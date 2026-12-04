@@ -17,68 +17,66 @@ public static class Impact
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        var ids = world.projectiles();
-        if (ids.Length == 0) return;
-        for (int i = 0; i < ids.Length; i++)
+        foreach (var g in e.groups(ImpactColumns.names))
         {
-            int pid = ids[i];
-            var slot = e.slot(pid);
-            if (!slot.ok) continue;
-            var a = slot.a;
-            int row = slot.row;
-            if (a.f("first_hit_t")[row] > 1f) continue;      // nothing this tick
-            var wd = Defs.WEAPONS[a.u8("proj_wid")[row]];
-            byte kind = a.u8("first_hit_kind")[row];
-            var p = a.get_f3("first_hit_pos", row);
-            switch (kind)
+            var c = new ImpactColumns(g);
+            foreach (var r in c)
             {
-                case Defs.HIT_UNIT:
+                if (r.hit_t > 1f) continue;                      // nothing this tick
+                int pid = r.eid;
+                var wd = Defs.WEAPONS[r.wid];
+                byte kind = r.kind;
+                var p = r.hit_pos;
+                switch (kind)
                 {
-                    int unit = a.i("first_hit_unit")[row];
-                    int mod = a.u8("first_hit_mod")[row];
-                    _detonate(world, p, wd, pid, unit, mod);
-                    break;
-                }
-                case Defs.HIT_FUSE:
-                {
-                    // the round went off where it fused, so the burst, the flash
-                    // and the credit all come out of that point.  A missile found
-                    // there is settled here, at the gap the fuse measured: by the
-                    // time `Blasts` judges the burst a 600 m/s round is twenty
-                    // metres out of a four metre radius, so handing it to the burst
-                    // would be asking the wrong question - and it is spared there,
-                    // having already been paid.  A man stands where the round went
-                    // off: the burst's own blast is the whole of what an airburst
-                    // does to him, exactly as it does to everyone else in the
-                    // pattern.
-                    int tid = a.i("first_hit_unit")[row];
-                    float gap = a.f("first_hit_gap")[row];
-                    bool human = e.has(tid, "person");
-                    int spared = -1;
-                    if (!human)
+                    case Defs.HIT_UNIT:
                     {
-                        spared = tid;
-                        if (e.is_alive(tid))
-                        {
-                            Combat.splash(world, tid, Defs.MOD_CHASSIS, wd, gap,
-                                          HitAttributions.from_round(world, pid, p),
-                                          $"prox {gap:F1} m");
-                        }
+                        int unit = r.hit_unit;
+                        int mod = r.hit_mod;
+                        _detonate(world, p, wd, pid, unit, mod);
+                        break;
                     }
-                    _detonate(world, p, wd, pid, skip: spared);
-                    break;
+                    case Defs.HIT_FUSE:
+                    {
+                        // the round went off where it fused, so the burst, the flash
+                        // and the credit all come out of that point.  A missile found
+                        // there is settled here, at the gap the fuse measured: by the
+                        // time `Blasts` judges the burst a 600 m/s round is twenty
+                        // metres out of a four metre radius, so handing it to the burst
+                        // would be asking the wrong question - and it is spared there,
+                        // having already been paid.  A man stands where the round went
+                        // off: the burst's own blast is the whole of what an airburst
+                        // does to him, exactly as it does to everyone else in the
+                        // pattern.
+                        int tid = r.hit_unit;
+                        float gap = r.gap;
+                        bool human = e.has(tid, "person");
+                        int spared = -1;
+                        if (!human)
+                        {
+                            spared = tid;
+                            if (e.is_alive(tid))
+                            {
+                                Combat.splash(world, tid, Defs.MOD_CHASSIS, wd, gap,
+                                              HitAttributions.from_round(world, pid, p),
+                                              $"prox {gap:F1} m");
+                            }
+                        }
+                        _detonate(world, p, wd, pid, skip: spared);
+                        break;
+                    }
+                    case Defs.HIT_VANISH:
+                        // a bullet or a rocket that ran out of flight: gone, and it
+                        // leaves nothing behind
+                        break;
+                    default:
+                        // ground, a building, a trunk, a battery going flat, the end
+                        // of a wire: the round bursts where it stopped
+                        if (kind != Defs.HIT_NONE) _detonate(world, p, wd, pid);
+                        break;
                 }
-                case Defs.HIT_VANISH:
-                    // a bullet or a rocket that ran out of flight: gone, and it
-                    // leaves nothing behind
-                    break;
-                default:
-                    // ground, a building, a trunk, a battery going flat, the end
-                    // of a wire: the round bursts where it stopped
-                    if (kind != Defs.HIT_NONE) _detonate(world, p, wd, pid);
-                    break;
+                e.mark_deleted(pid);
             }
-            e.mark_deleted(pid);
         }
     }
 
@@ -112,4 +110,67 @@ public static class Impact
         Blasts.spawn(world, p, (wd.ed, r), attrs, friendly: false, skip: spared,
                      faction: faction);
     }
+}
+
+/// <summary>The round and the one contact that ended it: the record every collision
+/// system upstream wrote, and the two words that say which round it was.  This is the
+/// only reader of `first_hit_*` there is.
+/// </summary>
+public sealed class ImpactColumns : Columns<ImpactRow>
+{
+    public float[] hit_t = null!, hit_pos = null!, hit_gap = null!;
+    public byte[] wid = null!, hit_kind = null!, hit_mod = null!;
+    public int[] hit_unit = null!;
+
+    public static readonly string[] names =
+    {
+        "proj_kind", "first_hit_t", "first_hit_pos", "first_hit_kind",
+        "first_hit_mod", "first_hit_unit", "first_hit_gap", "proj_wid",
+    };
+
+    public ImpactColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g)
+    {
+        hit_t = g.f("first_hit_t"); hit_pos = g.f("first_hit_pos");
+        hit_gap = g.f("first_hit_gap");
+        wid = g.u8("proj_wid"); hit_kind = g.u8("first_hit_kind");
+        hit_mod = g.u8("first_hit_mod");
+        hit_unit = g.i("first_hit_unit");
+    }
+
+    public override ImpactRow row(int i) => new ImpactRow(this, i);
+}
+
+/// <summary>One round and the single contact that ended it: the record every collision
+/// system upstream wrote, and the two words that say which round it was.  This is the
+/// only reader of `first_hit_*` there is.</summary>
+public readonly struct ImpactRow : IRow<ImpactColumns>
+{
+    private readonly ImpactColumns _c;
+    public readonly int i;
+
+    public ImpactRow(ImpactColumns c, int i) { _c = c; this.i = i; }
+
+    public ImpactColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    /// <summary>s into the tick of the contact: anything past 1 is "nothing this
+    /// tick" (`FIRST_HIT_ARMED`), which is what makes an empty record cheap.</summary>
+    public float hit_t => _c.hit_t[i];
+    /// <summary>What the round ran into (`Defs.HIT_*`).</summary>
+    public byte kind => _c.hit_kind[i];
+    /// <summary>Where it stopped: the burst's own point.</summary>
+    public Vec3 hit_pos => new(_c.hit_pos[i * 3], _c.hit_pos[i * 3 + 1], _c.hit_pos[i * 3 + 2]);
+    /// <summary>The hull it hit or fused on, or -1.</summary>
+    public int hit_unit => _c.hit_unit[i];
+    /// <summary>The module of that hull, or 0.</summary>
+    public byte hit_mod => _c.hit_mod[i];
+    /// <summary>m between the fuse and the hull it found (a proximity burst).</summary>
+    public float gap => _c.hit_gap[i];
+    /// <summary>What the round flies as (`Defs.WEAPONS` key).</summary>
+    public byte wid => _c.wid[i];
 }

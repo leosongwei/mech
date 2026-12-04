@@ -31,9 +31,15 @@ public static partial class Flights
                                                      // (the law's damping is sqrt(K)/2)
             private const float CLOS_T_MIN = 0.15f;  // s, floor on the time left (it divides)
 
+
             public static void run(World world, float dt)
             {
                 var e = world.ecs;
+                // the designators, bound before the rounds: a round reads the channel
+                // its launcher steers, which is one row of a hull it did not query
+                var launch = new List<LauncherColumns>();
+                foreach (var g in e.groups(LauncherColumns.names))
+                    launch.Add(new LauncherColumns(g));
                 foreach (var g in e.groups(SaclosColumns.OnSaclos))
                 {
                     var c = new SaclosColumns(g);
@@ -56,23 +62,15 @@ public static partial class Flights
                         int shooter = r.src;
                         int ch = c.ch[r.index];
                         if (shooter >= 0 && ch < Defs.BEAM_CHANNELS && e.is_alive(shooter)
-                            && e.has(shooter, "beam_tgt")
-                            && e.uv("beam_ok").get(shooter, ch) != 0)
+                            && _channel(launch, world, shooter) is LauncherRow bl
+                            && bl.channel_ok(ch))
                         {
                             var (origin, _, _) = Weapons.aim_of(world, shooter);
                             if (Sight.clear(world, origin, p0, Sight.LOS_STEP))
                             {
-                                var mem = e.fv("beam_mem");
-                                var bvel = e.fv("beam_vel");
-                                var bacc = e.fv("beam_acc");
-                                var at = new Vec3(mem.get(shooter, ch * 3),
-                                                  mem.get(shooter, ch * 3 + 1),
-                                                  mem.get(shooter, ch * 3 + 2));
-                                var tv = new Vec3(bvel.get(shooter, ch * 3),
-                                                  bvel.get(shooter, ch * 3 + 1),
-                                                  bvel.get(shooter, ch * 3 + 2));
-                                var ta = new Vec3(bacc.get(shooter, ch * 2), 0f,
-                                                  bacc.get(shooter, ch * 2 + 1));
+                                var at = bl.point(ch);
+                                var tv = bl.tvel(ch);
+                                var ta = bl.tacc(ch);
                                 // the lead is solved with the speed this round will
                                 // *average* to the target, not the 40 m/s it left the
                                 // tube with: a lead computed off the launch speed asks
@@ -97,6 +95,20 @@ public static partial class Flights
                         add3(c.acc, r.index, _wobble_accel(wd, line, r.age - dt, r.seed));
                     }
                 }
+            }
+
+            /// <summary>The launcher's row.  The shooter is an id the round carries
+            /// (`proj_src`), so the row it stands on is looked up once here and each of
+            /// the four channel lanes is then plain row access; null when that hull
+            /// carries no designator at all.</summary>
+            private static LauncherRow? _channel(List<LauncherColumns> launch, World world,
+                                                 int shooter)
+            {
+                var slot = world.ecs.slot(shooter);
+                if (!slot.ok) return null;
+                foreach (var c in launch)
+                    if (c.arch == slot.a) return c.row(slot.row);
+                return null;
             }
 
             /// <summary>The direct law's demand: the pull back onto the laser line, plus

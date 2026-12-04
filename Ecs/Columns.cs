@@ -53,6 +53,15 @@ public abstract class Columns<TRow> where TRow : struct
     /// <summary>Row `i`, for `i` in `0..n-1`: 16 bytes copied, no allocation.</summary>
     public abstract TRow row(int i);
 
+    /// <summary>The row of the same hull in another schema.
+    ///
+    /// Two schemas bound to one `Group` share its row numbering, so a pass that reads
+    /// two component sets walks one of them and asks the other for the same row:
+    /// `crew.row(t)` is that hull's crew half, `t` its task half.  The query the group
+    /// was taken from has to cover both, which is why such a pass names both schemas
+    /// in its `groups(...)` call (`Systems/AI/Behaviors/AiMove.cs`).</summary>
+    public TRow row<TOther>(IRow<TOther> at) where TOther : class => row(at.index);
+
     /// <summary>The component list this schema is queried and bound by.</summary>
     public abstract string[] Names { get; }
 

@@ -14,6 +14,72 @@
 
 namespace Mech.Server.Systems.AI;
 
+/// <summary>What the observation slot reads: the task's own state, where the hull
+/// stands, and the wheel it offers its interest to.  One hull, one row.</summary>
+public sealed class ObserveColumns : Columns<ObserveRow>
+{
+    public byte[] kind = null!, phase = null!;
+    public float[] x = null!, z = null!, pos = null!;
+    /// <summary>The alarm wheel's slot table: a machine has one, a man has not
+    /// (`Components.ALARM_COMPS`).</summary>
+    public float[] wheel = null!;
+
+    private static readonly string[] names =
+    {
+        "ai_task_kind", "ai_task_phase", "ai_task_x", "ai_task_z", "pos", "tgt",
+    };
+
+    /// <summary>Every mech with a mission and a wheel behind its head.</summary>
+    public static readonly string[] OnObserve = Components.Cat(names, AiTags.MECH);
+
+    public ObserveColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g)
+    {
+        kind = g.u8("ai_task_kind"); phase = g.u8("ai_task_phase");
+        x = g.f("ai_task_x"); z = g.f("ai_task_z"); pos = g.f("pos");
+        wheel = g.f("tgt");
+    }
+
+    public override ObserveRow row(int i) => new ObserveRow(this, i);
+}
+
+/// <summary>One hull's interest: what the task wants looked at, offered as a bearing
+/// like any other wheel entry.</summary>
+public readonly struct ObserveRow : IRow<ObserveColumns>
+{
+    private readonly ObserveColumns _c;
+    public readonly int i;
+
+    public ObserveRow(ObserveColumns c, int i) { _c = c; this.i = i; }
+
+    public ObserveColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    public byte kind => _c.kind[i];
+    public byte phase => _c.phase[i];
+
+    /// <summary>The bearing to the objective this task named: `(-1, -1)` where the task
+    /// has none.</summary>
+    public (float dx, float dz) objective
+    {
+        get
+        {
+            float dx = _c.x[i] - _c.pos[i * 3];
+            float dz = _c.z[i] - _c.pos[i * 3 + 2];
+            return (dx, dz);
+        }
+    }
+
+    /// <summary>Offer that bearing to the wheel, as an entry that ages like any
+    /// other.</summary>
+    public void look(float dx, float dz, float life, float weight) =>
+        Wheel.mark(_c.wheel, i, Wheel.slot_of(MathF.Atan2(dz, dx)), life, weight);
+}
+
 public static class AiObserve
 {
     /// <summary>s a task's interest lasts once it stops being renewed: the wheel ages
@@ -24,21 +90,15 @@ public static class AiObserve
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        var pos = e.fv("pos");
-        foreach (var g in e.groups(AiTaskColumns.OnMech))
+        foreach (var g in e.groups(ObserveColumns.OnObserve))
         {
-            if (!g.has("tgt")) continue;                  // a man carries no wheel
-            var c = new AiTaskColumns(g);
-            var tgt = g.f("tgt");
-            foreach (var t in c)
+            var c = new ObserveColumns(g);
+            foreach (var r in c)
             {
-                int i = t.index;
-                if (!wants_look(c.phase[i], c.kind[i])) continue;
-                int eid = t.eid;
-                float dx = c.x[i] - pos.get(eid, 0), dz = c.z[i] - pos.get(eid, 2);
+                if (!wants_look(r.phase, r.kind)) continue;
+                var (dx, dz) = r.objective;
                 if (dx * dx + dz * dz < 1f) continue;
-                int slot = Wheel.slot_of(MathF.Atan2(dz, dx));
-                Wheel.mark(tgt, i, slot, INTEREST_LIFE, Wheel.TGT_W);
+                r.look(dx, dz, INTEREST_LIFE, Wheel.TGT_W);
             }
         }
     }

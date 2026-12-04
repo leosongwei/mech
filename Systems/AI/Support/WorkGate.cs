@@ -17,5 +17,8 @@ public static class WorkGate
     /// `AiDisperse` launches nothing.  Looking around stays allowed: the gate is
     /// about what the machine does, not where the sight points.</summary>
     public static bool busy(World world, int eid) =>
-        world.ecs.fv("work_remaining_time")[eid] > 0f;
+        busy(world.ecs.fv("work_remaining_time")[eid]);
+
+    /// <summary>The same question asked of a row already in hand.</summary>
+    public static bool busy(float work_remaining) => work_remaining > 0f;
 }

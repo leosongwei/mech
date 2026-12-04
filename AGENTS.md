@@ -248,6 +248,7 @@ tick 末尾落地，所以行集在一个 tick 内只长不缩。
 * 通过系统顺序组成流水线保持语义。详见 `docs/dev/pipeline.md`。
 * 分离控制层（AI、玩家输入）、操作层、模拟层。详见 `docs/product/systems/ai.md`。
 * 服务器和客户端的火控尽量一致，但独立实现，详见 `docs/product/systems/firecontrol.md`。
+* 遍历类的系统要写成干净的双层循环形式（遍历archetype，遍历每个要处理的实体），并运用column和row语义。
 
 ## 开发流程
 

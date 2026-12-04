@@ -84,32 +84,35 @@ public static class Waves
     public static void _capture(World world, float dt)
     {
         var e = world.ecs;
-        var ids = world.combat_units();
         // recomputed below, never stale: a town that was fought over last tick and
         // is quiet this one supplies its lane again
         foreach (var town in world.towns) town.contested = false;
-        if (ids.Length == 0) return;
-        var pos = e.fv("pos");
-        var fac = e.uv("faction");
+        // the hulls that hold ground, one column object per archetype: the towns are
+        // the outer loop and the rows the inner one, so a row is asked about every ring
+        var cols = new List<CaptureColumns>();
+        foreach (var g in e.groups(CaptureColumns.names)) cols.Add(new CaptureColumns(g));
+        if (cols.Count == 0) return;
         float r2 = CAPTURE_RADIUS * CAPTURE_RADIUS;
         foreach (var town in world.towns)
         {
             bool near = false, red = false, blue = false, contested = false;
             int owner = town.owner;
-            for (int k = 0; k < ids.Length; k++)
+            foreach (var c in cols)
             {
-                int eid = ids[k];
-                float dx = pos[eid] - town.x;
-                float dz = pos.get(eid, 2) - town.z;
-                if (dx * dx + dz * dz >= r2) continue;
-                near = true;
-                int f = fac[eid];
-                // someone the town does not belong to is standing in the ring: the
-                // place is being fought over, and no column is raised out of a
-                // firefight
-                if (f != owner) contested = true;
-                if (f == Defs.FACTION_RED) red = true;
-                else if (f == Defs.FACTION_BLUE) blue = true;
+                foreach (var r in c)
+                {
+                    float dx = r.pos.x - town.x;
+                    float dz = r.pos.z - town.z;
+                    if (dx * dx + dz * dz >= r2) continue;
+                    near = true;
+                    int f = r.faction;
+                    // someone the town does not belong to is standing in the ring: the
+                    // place is being fought over, and no column is raised out of a
+                    // firefight
+                    if (f != owner) contested = true;
+                    if (f == Defs.FACTION_RED) red = true;
+                    else if (f == Defs.FACTION_BLUE) blue = true;
+                }
             }
             if (!near)
             {
@@ -305,4 +308,43 @@ public static class Waves
         float dx = ax - bx, dz = az - bz;
         return dx * dx + dz * dz;
     }
+}
+
+/// <summary>The hulls a ring counts: every entity that fights and may be fought, with
+/// the two words the ring asks about it - where it stands and which side it stands for.
+/// </summary>
+public sealed class CaptureColumns : Columns<CaptureRow>
+{
+    public float[] pos = null!;
+    public byte[] faction = null!;
+
+    public static readonly string[] names = { "combat", "pos", "faction" };
+
+    public CaptureColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g)
+    {
+        pos = g.f("pos"); faction = g.u8("faction");
+    }
+
+    public override CaptureRow row(int i) => new CaptureRow(this, i);
+}
+
+/// <summary>One hull a capture ring counts: where it stands and which side it stands
+/// for.  Whether it is inside a ring is the town's question, not the row's.</summary>
+public readonly struct CaptureRow : IRow<CaptureColumns>
+{
+    private readonly CaptureColumns _c;
+    public readonly int i;
+
+    public CaptureRow(CaptureColumns c, int i) { _c = c; this.i = i; }
+
+    public CaptureColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    public Vec3 pos => new(_c.pos[i * 3], _c.pos[i * 3 + 1], _c.pos[i * 3 + 2]);
+    public byte faction => _c.faction[i];
 }

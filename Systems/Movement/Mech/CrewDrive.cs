@@ -35,16 +35,14 @@ public static class CrewDrive
             return;
         }
         Drive.target(world, r, Drive.LEGS_ARRIVE, out float ax, out float az);
-        var e = world.ecs;
-        int eid = r.eid;
-        if (e.uv("ai_man_on")[eid] == AiManeuver.ON)
+        if (r.weaving)
         {
             float px = r.pos.x, pz = r.pos.z;
             float dx = ax - px, dz = az - pz;
             float d = MathF.Sqrt(dx * dx + dz * dz);
             if (d > 1e-3f)
             {
-                float phase = e.fv("ai_man_phase")[eid];
+                float phase = r.weave_phase;
                 // the offset fades out at the way point itself
                 float room = MathF.Min(1f, d / Defs.AI_MAN_FADE);
                 float amp = Defs.AI_MAN_AMP * MathF.Sin(phase) * room;

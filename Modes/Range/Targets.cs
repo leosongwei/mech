@@ -323,16 +323,16 @@ public sealed class Targets
     /// single glitchy vehicle).</summary>
     private static List<(float x, float z)> _occupied(World world)
     {
-        var e = world.ecs;
-        var ids = world.all_units();
-        var kind = e.uv("etype");
-        var pos = e.fv("pos");
         var outv = new List<(float x, float z)>();
-        foreach (var eid in ids)
+        foreach (var g in world.ecs.groups(OccupiedColumns.names))
         {
-            int k = kind[eid];
-            if (k == Defs.ETYPE_APC || k == Defs.ETYPE_DEBRIS || k == Defs.ETYPE_CORPSE)
-                outv.Add((pos.get(eid, 0), pos.get(eid, 2)));
+            var c = new OccupiedColumns(g);
+            foreach (var r in c)
+            {
+                int k = r.etype;
+                if (k == Defs.ETYPE_APC || k == Defs.ETYPE_DEBRIS || k == Defs.ETYPE_CORPSE)
+                    outv.Add((r.pos.x, r.pos.z));
+            }
         }
         return outv;
     }
@@ -346,4 +346,46 @@ public sealed class Targets
         if (MathF.Abs(world.terrain.height_at(x, z - 25f) - h) > MAX_SLOPE) return false;
         return true;
     }
+}
+
+/// <summary>Every entity drawn as a unit row: a hull, a wreck, a corpse.  The spot a
+/// fresh target may not reuse is the one an APC stands on and the one a wreck still
+/// occupies, so the schema carries what the filter reads - the type, the ground point,
+/// and the hp that says whether it is still alive.
+/// </summary>
+public sealed class OccupiedColumns : Columns<OccupiedRow>
+{
+    public byte[] etype = null!;
+    public float[] hp = null!, pos = null!;
+
+    public static readonly string[] names = { "etype", "hp", "pos" };
+
+    public OccupiedColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g)
+    {
+        etype = g.u8("etype"); hp = g.f("hp"); pos = g.f("pos");
+    }
+
+    public override OccupiedRow row(int i) => new OccupiedRow(this, i);
+}
+
+/// <summary>One entity drawn as a unit row: what it is, where it stands, and the pool
+/// that says whether it is still alive.</summary>
+public readonly struct OccupiedRow : IRow<OccupiedColumns>
+{
+    private readonly OccupiedColumns _c;
+    public readonly int i;
+
+    public OccupiedRow(OccupiedColumns c, int i) { _c = c; this.i = i; }
+
+    public OccupiedColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    public byte etype => _c.etype[i];
+    public float hp => _c.hp[i];
+    public Vec3 pos => new(_c.pos[i * 3], _c.pos[i * 3 + 1], _c.pos[i * 3 + 2]);
 }

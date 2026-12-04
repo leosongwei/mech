@@ -18,9 +18,15 @@
 
 namespace Mech.Server.Systems.AI;
 
-public sealed class FrontColumns : CrewColumns
+/// <summary>The lane policy's schema: the mission's own state, narrowed to the hulls
+/// that walk a lane.  Everything it reads is a task column, so its row is the mission's
+/// row - the query is the whole of what this policy adds.</summary>
+public sealed class FrontColumns : AiTaskColumns
 {
-    private static readonly string[] front_names = Components.Cat(names, AiTags.FRONT);
+    private static readonly string[] front_names =
+        Components.Cat(Components.Cat(names, AiTags.MECH), AiTags.FRONT);
+
+    /// <summary>Every mech walking a lane.</summary>
     public static readonly string[] OnFront = front_names;
 
     public FrontColumns(Group g) : base(g) { }
@@ -33,28 +39,22 @@ public static class AiTaskFront
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        foreach (var g in e.groups(AiTaskColumns.OnMech))
+        foreach (var g in e.groups(FrontColumns.OnFront))
         {
-            if (!g.has(AiTags.FRONT)) continue;
-            var c = new AiTaskColumns(g);
-            var crew = new CrewColumns(g);
+            var c = new FrontColumns(g);
             foreach (var t in c)
             {
-                int i = t.index;
                 // a supply is waiting its turn: queue nothing that would outrank it
-                if (c.supply_requested[i] != 0) continue;
-                byte kind = c.kind[i];
-                bool running = kind != TaskKind.NONE && !TaskFlag.has(c.flags[i], TaskFlag.DONE);
-                if (running) continue;
+                if (t.supply_waiting) continue;
+                byte kind = t.kind;
+                if (!t.done && kind != TaskKind.NONE) continue;   // one task is in hand
                 // the leg that just finished is the one the cursor is standing on
-                int cursor = c.lane_cursor[i];
-                if (kind == TaskKind.ADVANCE_LEG && TaskFlag.has(c.flags[i], TaskFlag.SUCCEEDED))
+                if (kind == TaskKind.ADVANCE_LEG && t.has(TaskFlag.SUCCEEDED))
                 {
-                    cursor = Math.Max(cursor, c.progress[i]);
-                    c.lane_cursor[i] = cursor;
+                    t.lane_cursor = Math.Max(t.lane_cursor, t.progress);
                 }
-                var (tx, tz, next) = waypoint(world, crew.faction[i], crew.lane[i],
-                                              crew.pos[i * 3], crew.pos[i * 3 + 2], cursor);
+                var (tx, tz, next) = waypoint(world, t.faction, t.lane,
+                                              t.pos.x, t.pos.z, t.lane_cursor);
                 AiTaskQueue.enqueue(t, AiTaskQueue.Record.of(
                     TaskKind.ADVANCE_LEG, 255, tx, tz, next, 0f));
             }

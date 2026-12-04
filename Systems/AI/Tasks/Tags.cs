@@ -79,7 +79,7 @@ public static class TaskFlag
 
 /// <summary>Every task column, bound once per archetype.  `Names` is the query: the
 /// AI mech component set (`Components.AI_TASK_COMPS`) narrowed by `mech_ai`.</summary>
-public sealed class AiTaskColumns : Columns<AiTaskRow>
+public class AiTaskColumns : Columns<AiTaskRow>
 {
     public int[] id = null!, progress = null!, next_progress = null!;
     public int[] lane_cursor = null!, route_id = null!, route_seq = null!, pub_seq = null!;
@@ -143,17 +143,49 @@ public readonly struct AiTaskRow : IRow<AiTaskColumns>
     public int eid => _c.ids[i];
 
     public byte kind => _c.kind[i];
-    public byte phase => _c.phase[i];
+    /// <summary>What the policy queued behind this task: the record a finished task
+    /// leaves in the queue.</summary>
+    public byte next_kind => _c.next_kind[i];
+    public byte next_town => _c.next_town[i];
+    public float next_x => _c.next_x[i];
+    public float next_z => _c.next_z[i];
+    public int next_progress => _c.next_progress[i];
+    public float next_limit => _c.next_limit[i];
+    /// <summary>Where in its own kind the task stands (`TaskPhase`).</summary>
+    public ref byte phase => ref _c.phase[i];
     public byte town => _c.town[i];
-    public int progress => _c.progress[i];
+    /// <summary>How far a release has got, or how many legs of a lane are done.</summary>
+    public ref int progress => ref _c.progress[i];
     public float x => _c.x[i];
     public float z => _c.z[i];
-    public float limit => _c.limit[i];
-    public int route_id => _c.route_id[i];
+    /// <summary>s the hold phase was asked for.</summary>
+    public ref float limit => ref _c.limit[i];
+    public ref int route_id => ref _c.route_id[i];
+    /// <summary>The generation of that route: a publication for another generation is
+    /// not this task's, and a plan for another one is thrown away.</summary>
+    public ref int route_seq => ref _c.route_seq[i];
+    /// <summary>The generation the move slot last handed over.</summary>
+    public ref int pub_seq => ref _c.pub_seq[i];
+    public ref int lane_cursor => ref _c.lane_cursor[i];
     public byte faction => _c.faction[i];
     public byte lane => _c.lane[i];
+    /// <summary>Where the hull stands: the task row reads its own position rather than
+    /// asking the mover for it.</summary>
+    public Vec3 pos => new(_c.pos[i * 3], _c.pos[i * 3 + 1], _c.pos[i * 3 + 2]);
+
+    /// <summary>A supply is waiting its turn: the lane policy queues nothing that
+    /// would outrank it.</summary>
+    public bool supply_waiting => _c.supply_requested[i] != 0;
+
+    // ---- the far-range weave, one per hull --------------------------------
+    public ref byte man_on => ref _c.man_on[i];
+    public ref float man_phase => ref _c.man_phase[i];
+    public ref float man_win => ref _c.man_win[i];
+    public ref float man_best => ref _c.man_best[i];
 
     /// <summary>Is the task in hand finished by its own verdict?</summary>
     public bool done => TaskFlag.has(_c.flags[i], TaskFlag.DONE);
     public bool has(byte flag) => TaskFlag.has(_c.flags[i], flag);
+    /// <summary>Set one of the task's own verdicts (`SUCCEEDED`, `FAILED`, ...).</summary>
+    public void verdict(byte flag) => _c.flags[i] |= flag;
 }

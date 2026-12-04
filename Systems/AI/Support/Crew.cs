@@ -43,6 +43,18 @@ public class CrewColumns : Columns<CrewRow>
     public float[] gaze_fov = null!, gaze_reach = null!, gaze_resolve = null!;
     public byte[] gaze_state = null!;
 
+    /// <summary>The work order's countdown (`Systems/Rearm.cs`, `Systems/AI/Supply/`):
+    /// >0 is a hull at the wrench, which makes no headway and pulls no trigger.</summary>
+    public float[] work = null!;
+
+    /// <summary>s until each arm may fire again.</summary>
+    public float[] cool = null!;
+
+    /// <summary>Bound where the platform carries a wheel (`Components.ALARM_COMPS`): the
+    /// sighting table, the alarm table, and the laser table.  A man has none of the
+    /// three, so a foot crew reads null and writes nothing.</summary>
+    public float[]? sight_wheel, alarm_wheel, laser_wheel;
+
     internal static readonly string[] names =
     {
         "pos", "vel", "yaw", "pitch", "sight_yaw", "sight_pitch", "turret_yaw",
@@ -52,6 +64,7 @@ public class CrewColumns : Columns<CrewRow>
         "etype", "faction", "weapon", "trigger", "ai_state", "ai_cover", "ai_goal", "lane",
         "gaze", "gaze_cmd", "gaze_state", "eye", "ai_src",
         "gaze_eye", "gaze_rate", "gaze_fov", "gaze_reach", "gaze_resolve",
+        "work_remaining_time", "cool",
     };
 
     /// <summary>Every crew, whatever platform or mission.</summary>
@@ -84,6 +97,10 @@ public class CrewColumns : Columns<CrewRow>
         gaze_fov = g.f("gaze_fov"); gaze_reach = g.f("gaze_reach");
         gaze_resolve = g.f("gaze_resolve");
         src = g.u8("ai_src");
+        work = g.f("work_remaining_time"); cool = g.f("cool");
+        sight_wheel = g.has("tgt") ? g.f("tgt") : null;
+        alarm_wheel = g.has("alarm") ? g.f("alarm") : null;
+        laser_wheel = g.has("laser") ? g.f("laser") : null;
     }
 
     public override CrewRow row(int i) => new CrewRow(this, i);
@@ -156,10 +173,35 @@ public readonly struct CrewRow : IRow<CrewColumns>
     public byte faction => _c.faction[i];
     public byte lane => _c.lane[i];
     public int target => _c.target[i];
-    public byte state => _c.state[i];
+    /// <summary>The posture word (`AiState`): the one thing a driver reads.</summary>
+    public ref byte state => ref _c.state[i];
     public byte cover => _c.cover[i];
     public float nav_speed => _c.nav_speed[i];
     public int route => _c.nav_route[i];
+
+    // ---- the hull's own machinery ------------------------------------------
+
+    /// <summary>s left of a work order: >0 is a hull standing at the wrench, which
+    /// makes no headway and pulls no trigger (`WorkGate`).</summary>
+    public float work => _c.work[i];
+
+    /// <summary>s until this arm may fire again.</summary>
+    public float cool_at(int arm) => _c.cool[i * 2 + arm];
+
+    /// <summary>The way point on the sighting wheel's slot nearest a bearing, for a
+    /// platform that carries one.</summary>
+    public void mark_sighting(float bearing, float life, float weight) =>
+        Wheel.mark(_c.sight_wheel!, i, Wheel.slot_of(bearing), life, weight);
+
+    /// <summary>...and the alarm wheel's: a near miss, a burst, a laser.</summary>
+    public void mark_alarm(int slot, float life, float weight) =>
+        Wheel.mark(_c.alarm_wheel!, i, slot, life, weight);
+
+    /// <summary>The laser table, where the platform carries a warning receiver.</summary>
+    public float[]? laser_wheel => _c.laser_wheel;
+    /// <summary>...and the sighting table's slot count, for the one reader that walks it.</summary>
+    public float[]? sight_wheel => _c.sight_wheel;
+    public float[]? alarm_wheel => _c.alarm_wheel;
 
     public Vec3 pos => new(_c.pos[i * 3], _c.pos[i * 3 + 1], _c.pos[i * 3 + 2]);
     public Vec3 vel => new(_c.vel[i * 3], _c.vel[i * 3 + 1], _c.vel[i * 3 + 2]);

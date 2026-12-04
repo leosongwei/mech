@@ -63,8 +63,6 @@ public static partial class Flights
     /// accumulator is never read, because no stage moves a condemned round.</summary>
     public static class Arm
     {
-        private static readonly string[] acc_names = { "acc", "a_dir", "a_want" };
-
         public static void run(World world, float dt)
         {
             var e = world.ecs;
@@ -73,18 +71,79 @@ public static partial class Flights
                 var c = new RoundColumns(g);
                 foreach (var r in c) _arm(r);
             }
-            foreach (var g in e.groups(acc_names))
+            foreach (var g in e.groups(AccColumns.names))
             {
-                var acc = g.f("acc");
-                var adir = g.f("a_dir");
-                var awant = g.f("a_want");
-                for (int i = 0; i < g.n; i++)
-                {
-                    set3(acc, i, Vec3.zero);
-                    set3(adir, i, Vec3.zero);
-                    awant[i] = 0f;
-                }
+                var c = new AccColumns(g);
+                foreach (var r in c) r.clear();
             }
+        }
+    }
+
+    /// <summary>The columns the force stages accumulate into: this tick's demand on
+    /// the wing, the direction it is asked for, and the sum the four force stages
+    /// add up.  `Arm` zeroes them; every later stage only adds.</summary>
+    public sealed class AccColumns : Columns<AccRow>
+    {
+        public float[] acc = null!, a_dir = null!, a_want = null!;
+
+        internal static readonly string[] names = { "acc", "a_dir", "a_want" };
+
+        public AccColumns(Group g) : base(g) { bind(g); }
+
+        public override string[] Names => names;
+
+        protected override void bind(Group g)
+        {
+            acc = g.f("acc"); a_dir = g.f("a_dir"); a_want = g.f("a_want");
+        }
+
+        public override AccRow row(int i) => new AccRow(this, i);
+    }
+
+    /// <summary>One round's accumulation buffers.  Nothing reads them here: `Arm`
+    /// zeroes the row and the force stages add into it.</summary>
+    public readonly struct AccRow : IRow<AccColumns>
+    {
+        private readonly AccColumns _c;
+        public readonly int i;
+
+        public AccRow(AccColumns c, int i) { _c = c; this.i = i; }
+
+        public AccColumns columns => _c;
+        public int index => i;
+        public int eid => _c.ids[i];
+
+        /// <summary>The force sum of this tick, in m/s².</summary>
+        public Vec3 acc
+        {
+            get => new(_c.acc[i * 3], _c.acc[i * 3 + 1], _c.acc[i * 3 + 2]);
+            set
+            {
+                _c.acc[i * 3] = value.x;
+                _c.acc[i * 3 + 1] = value.y;
+                _c.acc[i * 3 + 2] = value.z;
+            }
+        }
+        /// <summary>The direction the wing is being asked for.</summary>
+        public Vec3 a_dir
+        {
+            get => new(_c.a_dir[i * 3], _c.a_dir[i * 3 + 1], _c.a_dir[i * 3 + 2]);
+            set
+            {
+                _c.a_dir[i * 3] = value.x;
+                _c.a_dir[i * 3 + 1] = value.y;
+                _c.a_dir[i * 3 + 2] = value.z;
+            }
+        }
+        /// <summary>How much of it: the demand's magnitude.</summary>
+        public ref float a_want => ref _c.a_want[i];
+
+        /// <summary>Nothing carries over: this tick's demand starts at zero.</summary>
+        public void clear()
+        {
+            acc = Vec3.zero;
+            a_dir = Vec3.zero;
+            a_want = 0f;
         }
     }
 }

@@ -147,26 +147,29 @@ public sealed class Record
     public void sample(World world, float dt)
     {
         var e = world.ecs;
-        var wid = e.uv("proj_wid");
         var missiles = new List<Dictionary<string, object?>>();
-        foreach (var pid in world.projectiles())
+        foreach (var g in e.groups(TraceRoundColumns.names))
         {
-            var w = Defs.WEAPONS[wid[pid]];
-            if (w.kind != KIND) continue;       // not the round this file is about: no track
-            missiles.Add(new Dictionary<string, object?>
+            var c = new TraceRoundColumns(g);
+            foreach (var r in c)
             {
-                ["id"] = pid,
-                ["pos"] = _p(e, "pos", pid),
-                ["vel"] = _p(e, "vel", pid),
-                ["proj_age"] = MathF.Round(e.fv("proj_age")[pid], 3),
-                ["proj_trav"] = MathF.Round(e.fv("proj_trav")[pid], 2),
-                ["target"] = e.iv("target")[pid],
-                ["tgt_mem"] = _p(e, "tgt_mem", pid),
-                ["tgt_vel"] = _p(e, "tgt_vel", pid, 3),
-                ["hp"] = MathF.Round(e.fv("hp")[pid], 2),
-                ["proj_src"] = e.iv("proj_src")[pid],
-                ["proj_pid"] = e.iv("proj_pid")[pid],
-            });
+                var w = Defs.WEAPONS[r.wid];
+                if (w.kind != KIND) continue;   // not the round this file is about: no track
+                missiles.Add(new Dictionary<string, object?>
+                {
+                    ["id"] = r.eid,
+                    ["pos"] = _p(r.pos),
+                    ["vel"] = _p(r.vel),
+                    ["proj_age"] = MathF.Round(r.age, 3),
+                    ["proj_trav"] = MathF.Round(r.trav, 2),
+                    ["target"] = r.target,
+                    ["tgt_mem"] = _p(r.mem),
+                    ["tgt_vel"] = _p(r.mvel, 3),
+                    ["hp"] = MathF.Round(r.hp, 2),
+                    ["proj_src"] = r.src,
+                    ["proj_pid"] = r.pid,
+                });
+            }
         }
         // the tick's own events about these rounds: where one went off, a seeker
         // losing or retaking a lock, a round shot down.  Read against the rounds
@@ -195,20 +198,21 @@ public sealed class Record
         // the hulls: everything a seeker could hold (a round that loses one lock may
         // take another), not just the one it is holding
         var units = new List<Dictionary<string, object?>>();
-        var etype = e.uv("etype");
-        var faction = e.uv("faction");
-        foreach (var uid in world.lockable_units())
+        foreach (var g in e.groups(TraceUnitColumns.names))
         {
-            if (!e.is_alive(uid)) continue;
-            units.Add(new Dictionary<string, object?>
+            var c = new TraceUnitColumns(g);
+            foreach (var r in c)
             {
-                ["id"] = uid,
-                ["etype"] = (int)etype[uid],
-                ["faction"] = (int)faction[uid],
-                ["pos"] = _p(e, "pos", uid),
-                ["vel"] = _p(e, "vel", uid),
-                ["hp"] = MathF.Round(e.fv("hp")[uid], 1),
-            });
+                units.Add(new Dictionary<string, object?>
+                {
+                    ["id"] = r.eid,
+                    ["etype"] = (int)r.etype,
+                    ["faction"] = (int)r.faction,
+                    ["pos"] = _p(r.pos),
+                    ["vel"] = _p(r.vel),
+                    ["hp"] = MathF.Round(r.hp, 1),
+                });
+            }
         }
         _line(new Dictionary<string, object?>
         {
@@ -227,17 +231,11 @@ public sealed class Record
     }
 
     // -- helpers ------------------------------------------------------
-    /// <summary>`[round(float(x), n) for x in a]`: a 3-vector off a component.</summary>
-    private static float[] _p(ECS e, string name, int eid, int n = 2)
+    /// <summary>`[round(float(x), n) for x in a]`: a 3-vector, rounded for the file.</summary>
+    private static float[] _p(Vec3 v, int n = 2) => new[]
     {
-        var v = e.fv(name);
-        return new[]
-        {
-            MathF.Round(v.get(eid, 0), n),
-            MathF.Round(v.get(eid, 1), n),
-            MathF.Round(v.get(eid, 2), n),
-        };
-    }
+        MathF.Round(v.x, n), MathF.Round(v.y, n), MathF.Round(v.z, n),
+    };
 
     /// <summary>`int(ev["proj"])`: the event table carries boxed numbers.</summary>
     private static int _int_of(object? v) => v switch
@@ -248,4 +246,106 @@ public sealed class Record
         double d => (int)d,
         _ => -1,
     };
+}
+
+/// <summary>The round rows a trace writes: the seeker's state under the component names
+/// it lives in, plus the two words that say which round it is.  A round without a
+/// seeker has no `tgt_mem` and is out of this schema - it is out of the file too.
+/// </summary>
+public sealed class TraceRoundColumns : Columns<TraceRoundRow>
+{
+    public float[] pos = null!, vel = null!, mem = null!, mvel = null!;
+    public float[] age = null!, trav = null!, hp = null!;
+    public int[] target = null!, src = null!, pid = null!;
+    public byte[] wid = null!;
+
+    public static readonly string[] names =
+    {
+        "proj_kind", "proj_wid", "pos", "vel", "proj_age", "proj_trav", "target",
+        "tgt_mem", "tgt_vel", "hp", "proj_src", "proj_pid",
+    };
+
+    public TraceRoundColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g)
+    {
+        pos = g.f("pos"); vel = g.f("vel");
+        mem = g.f("tgt_mem"); mvel = g.f("tgt_vel");
+        age = g.f("proj_age"); trav = g.f("proj_trav"); hp = g.f("hp");
+        target = g.i("target"); src = g.i("proj_src"); pid = g.i("proj_pid");
+        wid = g.u8("proj_wid");
+    }
+
+    public override TraceRoundRow row(int i) => new TraceRoundRow(this, i);
+}
+
+/// <summary>One round's seeker state, under the component names it lives in:
+/// `tgt_mem` is the stare *point*, `tgt_vel` the velocity that point is drifting at,
+/// and `target` the hull it holds - so -1 is a blinded round flying its memory.</summary>
+public readonly struct TraceRoundRow : IRow<TraceRoundColumns>
+{
+    private readonly TraceRoundColumns _c;
+    public readonly int i;
+
+    public TraceRoundRow(TraceRoundColumns c, int i) { _c = c; this.i = i; }
+
+    public TraceRoundColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    public Vec3 pos => new(_c.pos[i * 3], _c.pos[i * 3 + 1], _c.pos[i * 3 + 2]);
+    public Vec3 vel => new(_c.vel[i * 3], _c.vel[i * 3 + 1], _c.vel[i * 3 + 2]);
+    public Vec3 mem => new(_c.mem[i * 3], _c.mem[i * 3 + 1], _c.mem[i * 3 + 2]);
+    public Vec3 mvel => new(_c.mvel[i * 3], _c.mvel[i * 3 + 1], _c.mvel[i * 3 + 2]);
+
+    public float age => _c.age[i];
+    public float trav => _c.trav[i];
+    public float hp => _c.hp[i];
+    public int target => _c.target[i];
+    public int src => _c.src[i];
+    public int pid => _c.pid[i];
+    public byte wid => _c.wid[i];
+}
+
+/// <summary>The hull rows: everything a seeker could hold, which is what a blinded
+/// round may take next.  Ground truth, the half the round cannot see.</summary>
+public sealed class TraceUnitColumns : Columns<TraceUnitRow>
+{
+    public float[] pos = null!, vel = null!, hp = null!;
+    public byte[] etype = null!, faction = null!;
+
+    public static readonly string[] names = { "lockable", "etype", "faction", "pos", "vel", "hp" };
+
+    public TraceUnitColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g)
+    {
+        etype = g.u8("etype"); faction = g.u8("faction");
+        pos = g.f("pos"); vel = g.f("vel"); hp = g.f("hp");
+    }
+
+    public override TraceUnitRow row(int i) => new TraceUnitRow(this, i);
+}
+
+/// <summary>One hull on the trace's ground-truth side: the half the round cannot see.</summary>
+public readonly struct TraceUnitRow : IRow<TraceUnitColumns>
+{
+    private readonly TraceUnitColumns _c;
+    public readonly int i;
+
+    public TraceUnitRow(TraceUnitColumns c, int i) { _c = c; this.i = i; }
+
+    public TraceUnitColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    public byte etype => _c.etype[i];
+    public byte faction => _c.faction[i];
+    public float hp => _c.hp[i];
+    public Vec3 pos => new(_c.pos[i * 3], _c.pos[i * 3 + 1], _c.pos[i * 3 + 2]);
+    public Vec3 vel => new(_c.vel[i * 3], _c.vel[i * 3 + 1], _c.vel[i * 3 + 2]);
 }

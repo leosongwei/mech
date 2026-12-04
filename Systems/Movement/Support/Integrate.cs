@@ -12,6 +12,8 @@
 // the same field; what differs between them is how a command becomes a velocity,
 // and that is their own file.
 
+using Mech.Server.Systems.AI;
+
 namespace Mech.Server.Systems.Movement;
 
 /// <summary>What one moving hull owns: where it is, what it is doing, what it was
@@ -29,6 +31,11 @@ public class MoveColumns : Columns<MoveRow>
     public int[] arr_route = null!, arr_leg = null!;
     public float[] arr_x = null!, arr_z = null!;
     public byte[] arr_skip = null!;
+    /// <summary>The identity tags the drivers branch on, where the platform carries
+    /// them: a crew's machine picks its own aim point and weaves, a pilot's does not.
+    /// Bound as optional columns, so a driver's row answers for itself.</summary>
+    public byte[]? crew, man_on;
+    public float[]? man_phase;
 
     internal static readonly string[] names =
     {
@@ -61,6 +68,9 @@ public class MoveColumns : Columns<MoveRow>
         arr_route = g.i("arr_route"); arr_leg = g.i("arr_leg");
         arr_x = g.f("arr_x"); arr_z = g.f("arr_z");
         arr_skip = g.u8("arr_skip");
+        crew = g.has(AiTags.CREW) ? g.u8(AiTags.CREW) : null;
+        man_on = g.has("ai_man_on") ? g.u8("ai_man_on") : null;
+        man_phase = g.has("ai_man_phase") ? g.f("ai_man_phase") : null;
     }
 
     public override MoveRow row(int i) => new MoveRow(this, i);
@@ -106,6 +116,15 @@ public readonly struct MoveRow : IRow<MoveColumns>
     /// <summary>How far along `nav_route` this hull has driven (the driver's own
     /// cursor, `Systems/Movement/Support/Drive.cs`).</summary>
     public ref int path_i => ref _c.path_i[i];
+
+    /// <summary>Driven by a crew: the one platform difference a driver reads
+    /// (`Systems/Movement/Mech/CrewDrive.cs`).</summary>
+    public bool crew => _c.crew is not null && _c.crew[i] != 0;
+    /// <summary>`AiManeuver.ON` while this hull is weaving: the offset is the one thing
+    /// a crew may add to a route.</summary>
+    public bool weaving => _c.man_on is not null && _c.man_on[i] == AiManeuver.ON;
+    /// <summary>rad; where the weave's swing stands.</summary>
+    public float weave_phase => _c.man_phase is null ? 0f : _c.man_phase[i];
 
     // the crew's intent
     public int nav_route => _c.nav_route[i];

@@ -79,19 +79,14 @@ public static class Blasts
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        // one column object per archetype, gathered before anything burns: the table
-        // of hit spheres is a stage snapshot and is only built when there is a burst
-        // to solve against it
-        var cols = new List<BlastColumns>();
+        // the table of hit spheres is this tick's snapshot of every body, and it is
+        // taken before the first burst goes off: a module a burst takes off must not
+        // change the table the next burst reads
+        if (e.count(BlastColumns.names) == 0) return;
+        var sph = world.sphere_table(dt);
         foreach (var g in e.groups(BlastColumns.names))
         {
-            if (g.n == 0) continue;
-            cols.Add(new BlastColumns(g));
-        }
-        if (cols.Count == 0) return;
-        var sph = world.sphere_table(dt);
-        foreach (var c in cols)
-        {
+            var c = new BlastColumns(g);
             foreach (var r in c)
             {
                 _burst(world, r, sph);

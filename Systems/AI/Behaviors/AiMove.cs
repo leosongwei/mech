@@ -19,28 +19,153 @@
 
 namespace Mech.Server.Systems.AI;
 
+/// <summary>What the move slot reads: the mission's own state on one side (which task,
+/// which phase, the route generation it is on) and the hull's on the other (where it is
+/// going, how fast, what it believes).  The two are one row of one mech, so they are one
+/// schema - a pass that binds two schemas and joins them by row number is a pass that
+/// has not said what it reads.</summary>
+public sealed class AiMoveColumns : Columns<AiMoveRow>
+{
+    // the mission
+    public byte[] kind = null!, phase = null!;
+    public int[] progress = null!, route_id = null!, route_seq = null!, pub_seq = null!;
+    public float[] x = null!, z = null!;
+
+    // the hull
+    public float[] nav_speed = null!, nav_x = null!, nav_z = null!;
+    public int[] nav_route = null!, path_i = null!;
+    public byte[] etype = null!, faction = null!, lane = null!, state = null!, cover = null!;
+    public float[] belief = null!, eye = null!, work = null!;
+    /// <summary>The mission tag, on the hulls that carry it: a lane hull stops to work a
+    /// target it can see, a raider does not.  Bound as an optional column, so the row
+    /// answers the question and the pass carries nothing between its two loops.</summary>
+    public byte[]? front;
+
+    private static readonly string[] names =
+    {
+        "ai_task_kind", "ai_task_phase", "ai_task_progress",
+        "ai_route_id", "ai_route_seq", "ai_pub_seq", "ai_task_x", "ai_task_z",
+        "nav_speed", "nav_route", "nav_x", "nav_z", "path_i",
+        "etype", "faction", "lane", "ai_state", "ai_cover", "ai_tgt", "gaze_eye",
+        "work_remaining_time",
+    };
+
+    /// <summary>Every AI mech: the mission and the hull that walks it.</summary>
+    public static readonly string[] OnMove = Components.Cat(names, AiTags.MECH);
+
+    public AiMoveColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g)
+    {
+        kind = g.u8("ai_task_kind"); phase = g.u8("ai_task_phase");
+        progress = g.i("ai_task_progress");
+        route_id = g.i("ai_route_id"); route_seq = g.i("ai_route_seq");
+        pub_seq = g.i("ai_pub_seq");
+        x = g.f("ai_task_x"); z = g.f("ai_task_z");
+        nav_speed = g.f("nav_speed"); nav_route = g.i("nav_route");
+        nav_x = g.f("nav_x"); nav_z = g.f("nav_z"); path_i = g.i("path_i");
+        etype = g.u8("etype"); faction = g.u8("faction"); lane = g.u8("lane");
+        state = g.u8("ai_state"); cover = g.u8("ai_cover");
+        belief = g.f("ai_tgt"); eye = g.f("gaze_eye");
+        work = g.f("work_remaining_time");
+        front = g.has(AiTags.FRONT) ? g.u8(AiTags.FRONT) : null;
+    }
+
+    public override AiMoveRow row(int i) => new AiMoveRow(this, i);
+}
+
+/// <summary>One mech, as its move slot sees it.  Every accessor is the buffer element
+/// itself.</summary>
+public readonly struct AiMoveRow : IRow<AiMoveColumns>
+{
+    private readonly AiMoveColumns _c;
+    public readonly int i;
+
+    public AiMoveRow(AiMoveColumns c, int i) { _c = c; this.i = i; }
+
+    public AiMoveColumns columns => _c;
+    public int index => i;
+    public int eid => _c.ids[i];
+
+    // ---- the mission in hand ----------------------------------------------
+    public byte kind => _c.kind[i];
+    /// <summary>Where in its own kind the task stands (`TaskPhase`).</summary>
+    public byte phase => _c.phase[i];
+    /// <summary>How far along its lane this hull has walked.</summary>
+    public int progress => _c.progress[i];
+    /// <summary>The route the planner registered for this task, or -1.</summary>
+    public ref int route_id => ref _c.route_id[i];
+
+    /// <summary>Hand the driver this task generation's route, once: the publication is
+    /// gated on `pub_seq == route_seq`, and the generation is bumped every time a task
+    /// starts or ends, so a detour the nav layer spliced in is not thrown away next
+    /// tick.</summary>
+    public void publish(World world, int lane_route)
+    {
+        if (_c.pub_seq[i] == _c.route_seq[i]) return;        // already handed over
+        _c.pub_seq[i] = _c.route_seq[i];
+        if (_c.route_id[i] >= 0)
+        {
+            _c.nav_route[i] = _c.route_id[i];
+            _c.path_i[i] = 0;
+            return;
+        }
+        if (_c.kind[i] == TaskKind.ADVANCE_LEG && lane_route >= 0)
+        {
+            _c.nav_route[i] = lane_route;
+            // the semantic way point is this lane point; the driver's cursor starts
+            // there and steps over anything it has already passed
+            _c.path_i[i] = _c.progress[i];
+            return;
+        }
+        _c.nav_route[i] = -1;
+        _c.nav_x[i] = _c.x[i];
+        _c.nav_z[i] = _c.z[i];
+        _c.path_i[i] = 0;
+    }
+
+    // ---- the hull ---------------------------------------------------------
+    /// <summary>The speed this mech is asking its driver for.</summary>
+    public ref float nav_speed => ref _c.nav_speed[i];
+    /// <summary>The posture word its driver reads (`AiState`).</summary>
+    public ref byte state => ref _c.state[i];
+    /// <summary>s left of a work order: the machine is at the wrench, and the driver
+    /// brakes through its own chain rather than through a second stopping rule.</summary>
+    public float work => _c.work[i];
+    /// <summary>Is this hull on the lane?  Only a lane hull has a stop-and-shoot
+    /// tactic.</summary>
+    public bool on_front => _c.front is not null && _c.front[i] != 0;
+    public byte etype => _c.etype[i];
+    /// <summary>The lane this hull walks, where it walks one.</summary>
+    public byte lane => _c.lane[i];
+    /// <summary>1 where the alarm owns the gun this tick: the maneuver stands down.</summary>
+    public byte cover => _c.cover[i];
+    public bool has_belief => _c.belief[i * 8 + 7] > 0.5f;
+    /// <summary>s since the hull was last actually seen (0 = this tick).</summary>
+    public float belief_age => _c.belief[i * 8 + 6];
+    public Vec3 belief_pos => new(_c.belief[i * 8], _c.belief[i * 8 + 1], _c.belief[i * 8 + 2]);
+    public Vec3 eye => new(_c.eye[i * 3], _c.eye[i * 3 + 1], _c.eye[i * 3 + 2]);
+
+    /// <summary>The area the map gives this hull for its lane, published to the driver
+    /// as a route id, and -1 where the map has no lanes (the range).</summary>
+    public int lane_route(World world) => world.lane_route(_c.faction[i], _c.lane[i]);
+}
+
 public static class AiMove
 {
-    /// <summary>Every mech with a mission, plus the crew that publishes its route.</summary>
-    public static readonly string[] OnBehavior =
-        Components.Cat(AiTaskColumns.OnMech, CrewColumns.names);
-
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        foreach (var g in e.groups(OnBehavior))
+        foreach (var g in e.groups(AiMoveColumns.OnMove))
         {
-            // the query is the union of two schemas, and one group serves both: the
-            // task's row names the hull, the crew's row answers for it
-            var c = new AiTaskColumns(g);
-            var crew = new CrewColumns(g);
-            bool front = g.has(AiTags.FRONT);
-            foreach (var t in c)
+            var c = new AiMoveColumns(g);
+            foreach (var r in c)
             {
-                var r = crew.row(t);          // the same hull's crew half
-                byte kind = t.kind;
+                byte kind = r.kind;
                 if (kind == TaskKind.NONE) { r.nav_speed = 0f; continue; }
-                byte phase = t.phase;
+                byte phase = r.phase;
                 // the wrench holds the machine where it stands: the driver brakes
                 // with the same chain a pilot's rearm uses
                 if (WorkGate.busy(r.work)) { r.nav_speed = 0f; continue; }
@@ -53,11 +178,11 @@ public static class AiMove
                         : AiState.ADVANCE;
                     continue;
                 }
-                publish(world, t, r);
+                r.publish(world, r.lane_route(world));
                 // ---- posture -------------------------------------------------
                 float speed = Defs.UNIT_DEFS[r.etype].speed;
                 r.state = AiState.ADVANCE;
-                if (front && kind == TaskKind.ADVANCE_LEG)
+                if (r.on_front && kind == TaskKind.ADVANCE_LEG)
                 {
                     // a target in sight: close the distance if it is far, else stand
                     // and work it.  The alarm owns the gun while a round is inbound
@@ -85,42 +210,5 @@ public static class AiMove
                 r.nav_speed = speed;
             }
         }
-    }
-
-    /// <summary>Hand the driver the route this task generation wants, once.
-    ///
-    /// A lane hull's route is the map's own lane (`World.lane_route`), which the
-    /// state owns and the task never frees; a raider's and a return leg's route is
-    /// registered by `AiPlan` and owned by the task, which releases it when the task
-    /// is retired.  On a map with no lanes the lane hull is given a bare point, the
-    /// same way the old lane policy did.
-    ///
-    /// The generation is the task's `ai_route_seq`: it is bumped every time a task
-    /// starts or ends, so a route published for the last task is never mistaken for
-    /// this one's.
-    /// </summary>
-    private static void publish(World world, AiTaskRow t, CrewRow r)
-    {
-        if (t.pub_seq == t.route_seq) return;               // already handed over
-        t.pub_seq = t.route_seq;
-        if (t.route_id >= 0)
-        {
-            r.route = t.route_id;
-            r.path_i = 0;
-            return;
-        }
-        int lane = world.lane_route(r.faction, r.lane);
-        if (t.kind == TaskKind.ADVANCE_LEG && lane >= 0)
-        {
-            r.route = lane;
-            // the semantic way point is this lane point; the driver's cursor starts
-            // there and steps over anything it has already passed
-            r.path_i = t.progress;
-            return;
-        }
-        r.route = -1;
-        r.nav_x = t.x;
-        r.nav_z = t.z;
-        r.path_i = 0;
     }
 }

@@ -30,12 +30,14 @@ public static class AiMove
         var e = world.ecs;
         foreach (var g in e.groups(OnBehavior))
         {
+            // the query is the union of two schemas, and one group serves both: the
+            // task's row names the hull, the crew's row answers for it
             var c = new AiTaskColumns(g);
             var crew = new CrewColumns(g);
             bool front = g.has(AiTags.FRONT);
             foreach (var t in c)
             {
-                var r = crew.row(t.index);
+                var r = crew.row(t);          // the same hull's crew half
                 byte kind = t.kind;
                 if (kind == TaskKind.NONE) { r.nav_speed = 0f; continue; }
                 byte phase = t.phase;

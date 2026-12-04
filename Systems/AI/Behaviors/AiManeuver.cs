@@ -52,7 +52,7 @@ public static class AiManeuver
             var crew = new CrewColumns(g);
             foreach (var t in c)
             {
-                var r = crew.row(t.index);
+                var r = crew.row(t);
                 // seeded once, per hull: the offset the machine's weave starts from
                 if (t.man_phase == 0f) t.man_phase = _seed(t.eid);
                 bool eligible = eligible_for(t, r);

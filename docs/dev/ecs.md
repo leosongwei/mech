@@ -111,6 +111,10 @@ foreach (var g in e.groups(RoundColumns.names)) {
 可选组件（`arm_hp`、`tgt`）用 `Group.has()` 判断后绑定为 null。因此"哪些实体在这一趟里"由组件集
 回答，行内只读自己的缓冲——`View` 只留给真正的散读（目标的位置、发射机的通道这类跨实体读取）。
 
+一个 pass 需要两套组件时，它绑两套 schema 走同一个 `Group`：两个列对象共享这个 `Group` 的行号，
+`crew.row(t)` 就是 `t` 那台机体的另一半（查询取两者的并集）。这是 `Systems/AI/Behaviors/AiMove.cs`
+的形状——任务的行说它是谁，乘员的行替它回答。
+
 ### `ecs.slot(eid)` → 单个实体的 `(archetype, row)`
 
 一个实体要碰很多组件时用一次查表换掉一遍 `View` 往返：

@@ -38,7 +38,7 @@ public static class AiObserve
                 if (!wants_look(t.phase, t.kind)) continue;
                 float dx = t.x - t.pos.x, dz = t.z - t.pos.z;
                 if (dx * dx + dz * dz < 1f) continue;
-                crew.row(t.index).mark_sighting(MathF.Atan2(dz, dx), INTEREST_LIFE,
+                crew.row(t).mark_sighting(MathF.Atan2(dz, dx), INTEREST_LIFE,
                                                 Wheel.TGT_W);
             }
         }

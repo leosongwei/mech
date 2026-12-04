@@ -35,7 +35,7 @@ public static class AiNavigate
             foreach (var t in c)
             {
                 // ---- the arrival --------------------------------------------------
-                if (crew.row(t.index).take_arrival(out float ax, out float az, out bool skipped))
+                if (crew.row(t).take_arrival(out float ax, out float az, out bool skipped))
                 {
                     byte kind = t.kind;
                     bool working = !skipped && kind != TaskKind.NONE && !t.done;

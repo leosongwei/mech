@@ -38,7 +38,7 @@ public static class AiTaskExecute
                 {
                     case TaskKind.ADVANCE_LEG: advance_leg(t); break;
                     case TaskKind.CAPTURE_TOWN: capture(world, t, dt); break;
-                    case TaskKind.RELEASE_LOITER_ALL: release(t, crew.row(t.index)); break;
+                    case TaskKind.RELEASE_LOITER_ALL: release(t, crew.row(t)); break;
                     // the supply runs its own four phases (`Systems/AI/Supply/`)
                     case TaskKind.SUPPLY: break;
                 }

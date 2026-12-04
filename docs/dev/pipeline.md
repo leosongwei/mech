@@ -6,7 +6,7 @@
 > **代码**：`Core/World.cs`（`_build_pipeline` / `update`）、`Net/Server.cs`（`game_loop`）、
 > `Modes/Mode.cs`、`Systems/AI/Support/Pipeline.cs`、`Systems/Datalink.cs`、
 > `Systems/Visibility.cs`、`Systems/Sweep.cs`、`Systems/Impact.cs`
-> **核对**：1.45.0 / 2026-11-25
+> **核对**：1.49.5 / 2026-12-04
 
 玩家看得见的那部分（一 tick 的价值、命中怎么判）不在这里：索引见
 [../product/README.md](../product/README.md)。
@@ -18,8 +18,9 @@ public void update(float dt) {
     time += dt; tick += 1;
     this.dt = dt;                 // 本 tick 中途建的表按它积分
     grid.build(ecs, "moves", "combat", "unit");   // 谁在附近：重建在任何查询之前
-    foreach (var system in systems) system(this, dt);
-    ecs.commit();                 // 本 tick 的创建与删除在此落地：唯一搬行的地方
+    foreach (var system in systems) { system(this, dt); ecs.end_pass(); }
+                                  // 一个 system 造的东西，下一个 system 就看得见
+    ecs.commit();                 // 判死的实体在此落地：唯一搬行的地方
     if (winner >= 0) { end_timer -= dt; if (end_timer <= 0f) reset_match(); }
 }
 ```
@@ -179,23 +180,31 @@ Impact.run
 * `Economy.run` / `Debris.run` 收尾：收入与复活等待、残骸与尸体的倒计时。
 
 放在这里的两条推论：`hp` 是"本系统自己那一段的 hp"（早读晚读不一样）；tick 内没有行搬动，
-销毁只是 `mark_deleted` 置位，实体在 `commit` 之前仍然被遍历到、仍然被结算。
+销毁只是 `mark_deleted` 置位，实体在 `commit` 之前仍然被遍历到、仍然被结算——所以一个系统
+遍历自己的列表时，那一行不会在脚下被收走。
 
 ## 8. 模式的 post-systems（battle 的 `waves`）
 
 `mode_mod.post_systems()`。battle 只有 `Waves.run`，它数壳子占点、发增援——所以它必须在
 `mortality` 之后，否则占点会漏掉本 tick 刚死的那个。range 只有 `Record.run`（`MECH_RECORD` 的追踪）。
 
-## 9. `commit`：一 tick 唯一搬行的地方
+## 9. 边界：`end_pass` 落创建，`commit` 收删除
 
-`World.update` 的最后一条语句是 `ecs.commit()`，它按固定顺序做两件事：
+`World.update` 的循环在**每个 system 之后**调 `ecs.end_pass()`：那个 system 造的实体（一颗弹、
+一罐烟、一台增援车）从这一刻起是活的，排在它下面的 system 都能查询到、读到、写到。这条边界的
+理由只有一条，但它很硬：一颗弹在 `weapons` 里出管，就得在同一 tick 的飞行块里飞出去。等到
+tick 末尾才落行，弹会在炮口上停一 tick——横移时看得见它先出现在炮口、再弹出去，火控的落点
+解算也跟着差一 tick。
+
+`World.update` 的最后一条语句才是 `ecs.commit()`：
 
 1. 扫删除：本 tick 被 `mark_deleted` 置位的行 `swap_remove` 掉；
-2. 落创建：按入队顺序造行、置 `alive`、执行各自的 `init`。
+2. 落创建：把 `end_pass` 之后又入队的创建（最后一个 system 造的、以及 tick 外造的）落地。
 
-系统从来不在遍历自己的列表时改行集，因此 `Group` / `Columns` 的缓冲与行集在整 tick 内有效；
-代价是新建的实体与判死的实体都晚一个 tick 生效（`docs/dev/ecs.md` §8）。建场代码（`World` 构造、
-`reset_match`、harness 场景）不在 tick 里，自己调一次 `commit` 或走 `create_now` / `delete_now`。
+两个阶段的差别是有意的：**创建提前、删除滞后**。行集在一个 tick 内只长不缩，所以每个 system
+遍历自己那批行时不用担心中途被搬走；反过来，一颗弹可以在出管的同一 tick 就命中并结束。建场代码
+（`World` 构造、`reset_match`、harness 场景）不在 tick 里，自己调一次 `commit` 或走
+`create_now` / `delete_now`（`docs/dev/ecs.md` §8）。
 
 ## 10. 30 Hz 与空服暂停
 

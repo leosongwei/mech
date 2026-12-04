@@ -581,6 +581,8 @@ public sealed class ECS
         public Action<int>? init;
     }
 
+    /// <summary>Creations waiting for the next pass boundary (`end_pass`), or for the
+    /// tick's `commit` when no pass is running.</summary>
     private readonly List<Spawn> _spawns = new();
     /// <summary>Flags set and not yet reaped.  A count, not a table: the
     /// `should_be_deleted` column is the queue (`commit` sweeps it).</summary>
@@ -592,8 +594,9 @@ public sealed class ECS
     /// The id is minted now, so the caller can store it in a component or in a
     /// table keyed by id, but the entity does not exist yet: it has no row in any
     /// archetype, `alive` is false, and every query and every `View` read answers as
-    /// if it were not there.  `commit` (the end of the tick) is what makes it real,
-    /// and `init` is where its columns are written.</summary>
+    /// if it were not there.  `end_pass` (the end of the pass that made it) or
+    /// `commit` (the end of the tick) is what makes it real, and `init` is where its
+    /// columns are written.</summary>
     public int create(IEnumerable<string> comps, Action<int>? init = null)
     {
         var key = Key(comps);
@@ -689,9 +692,10 @@ public sealed class ECS
         return archetypes[_arch[eid]].u8(FLAG)[_row[eid]] != 0;
     }
 
-    /// <summary>Make this tick's creations real and reap what was flagged for
-    /// deletion, in that order.  This is the one point in a tick where an archetype's
-    /// rows move, which is what lets every pass hold a row set for the whole tick.
+    /// <summary>Make this tick's creations real and reap what was flagged for deletion,
+    /// in that order.  Deletion happens here and nowhere else, which is what lets every
+    /// pass hold a row set for the whole tick; creation is laid down by `end_pass` too,
+    /// so a pass sees what the passes above it made.
     ///
     /// Called at the end of `World.update`; setup code outside a tick (a mode's
     /// build, a harness scene) calls it once when it is done spawning.</summary>
@@ -721,7 +725,27 @@ public sealed class ECS
                 }
             }
         }
-        // 2) creation, in the order it was queued, each row written by its own init
+        // 2) creation, in the order it was queued, each row written by its own init.
+        //    A pass boundary has already laid down everything the passes above queued;
+        //    this is the tail - what the last pass created, and what was created with no
+        //    pass running at all (setup code, the console)
+        _land();
+    }
+
+    /// <summary>The pass that has just run is over: everything it created is real here,
+    /// so the passes below it in the tick see it.  A round is the case that matters -
+    /// fired at the muzzle, it takes its first metre from the flights below the weapons
+    /// pass on the tick it is fired - and it costs the same to let every creation of the
+    /// pass land here.
+    ///
+    /// Deletion still waits for `commit`, so a pass only ever grows the row set: no
+    /// `Group` or `Columns` walks a row that a later pass reaped.</summary>
+    public void end_pass() => _land();
+
+    /// <summary>Lay the creation queue down and empty it: `Archetype.add` the row, mark
+    /// it alive, and run the caller's `init` once the row is there.</summary>
+    private void _land()
+    {
         for (int k = 0; k < _spawns.Count; k++)
         {
             var s = _spawns[k];

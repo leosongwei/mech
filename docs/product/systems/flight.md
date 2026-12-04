@@ -6,7 +6,7 @@
 > **数值出处**：`Core/Defs.cs` 的 `WEAPONS`（`thrust` / `burn` / `ignite` / `mass` /
 > `dia` / `cd0` / `k_cl` / `cl_alpha` / `cl_max` / `loft` / `apex` / `turn_r` /
 > `pn_*` / `life` / `maxdist`）与 `Core/Flight.cs`、`Systems/Flights/`
-> **核对**：1.46.0 / 2026-11-27
+> **核对**：1.49.5 / 2026-12-04
 
 ## 1. 规则
 
@@ -30,6 +30,10 @@
 的调速器）→ `Flights.Integrate` 积一步并公布这一 tick 走过的腿。一整条"这颗弹是怎么结束的"
 只有一条记录、一个判官，见 [../rules/damage.md](../rules/damage.md)；弹的参数表在
 [../rules/weapons.md](../rules/weapons.md)。
+
+**出管的那一 tick 就是飞行的第一 tick**：开火造出的弹在同一 tick 的飞行块里就走完第一步，
+所以它不会在炮口上停一 tick——高速横移时看到的是它已经离开炮口，火控的落点解算也从同一
+tick 起算（[../../dev/pipeline.md](../../dev/pipeline.md) §9）。
 
 ### 1.2 子弹与无制导火箭
 

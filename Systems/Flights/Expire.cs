@@ -63,8 +63,6 @@ public static partial class Flights
     /// accumulator is never read, because no stage moves a condemned round.</summary>
     public static class Arm
     {
-        private static readonly string[] acc_names = { "acc", "a_dir", "a_want" };
-
         public static void run(World world, float dt)
         {
             var e = world.ecs;
@@ -73,18 +71,37 @@ public static partial class Flights
                 var c = new RoundColumns(g);
                 foreach (var r in c) _arm(r);
             }
-            foreach (var g in e.groups(acc_names))
+            foreach (var g in e.groups(AccColumns.names))
             {
-                var acc = g.f("acc");
-                var adir = g.f("a_dir");
-                var awant = g.f("a_want");
-                for (int i = 0; i < g.n; i++)
+                var c = new AccColumns(g);
+                foreach (int i in c)
                 {
-                    set3(acc, i, Vec3.zero);
-                    set3(adir, i, Vec3.zero);
-                    awant[i] = 0f;
+                    set3(c.acc, i, Vec3.zero);
+                    set3(c.a_dir, i, Vec3.zero);
+                    c.a_want[i] = 0f;
                 }
             }
         }
+    }
+
+    /// <summary>The columns the force stages accumulate into: this tick's demand on
+    /// the wing, the direction it is asked for, and the sum the four force stages
+    /// add up.  `Arm` zeroes them; every later stage only adds.</summary>
+    public sealed class AccColumns : Columns<int>
+    {
+        public float[] acc = null!, a_dir = null!, a_want = null!;
+
+        internal static readonly string[] names = { "acc", "a_dir", "a_want" };
+
+        public AccColumns(Group g) : base(g) { bind(g); }
+
+        public override string[] Names => names;
+
+        protected override void bind(Group g)
+        {
+            acc = g.f("acc"); a_dir = g.f("a_dir"); a_want = g.f("a_want");
+        }
+
+        public override int row(int i) => i;
     }
 }

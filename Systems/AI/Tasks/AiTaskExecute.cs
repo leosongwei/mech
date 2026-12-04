@@ -16,15 +16,41 @@
 
 namespace Mech.Server.Systems.AI;
 
+/// <summary>A mech's mission, plus the two arms the release test reads: which weapon
+/// an arm carries and what is left in it.  Only a mech owns arms, so the schema is the
+/// query, and a task that has to know whether its release is even possible reads its
+/// own row.
+/// </summary>
+public sealed class ExecuteColumns : AiTaskColumns
+{
+    public byte[] weapon = null!;
+    public float[] arm_hp = null!;
+    public int[] mag = null!, ammo = null!;
+
+    /// <summary>Every mech with a task, plus the arms it would fire it with.</summary>
+    public static readonly string[] OnExecute = Components.Cat(
+        OnMech, "weapon", "arm_hp", "mag", "ammo");
+
+    public ExecuteColumns(Group g) : base(g) { }
+
+    public override string[] Names => OnExecute;
+
+    protected override void bind(Group g)
+    {
+        base.bind(g);
+        weapon = g.u8("weapon"); arm_hp = g.f("arm_hp");
+        mag = g.i("mag"); ammo = g.i("ammo");
+    }
+}
+
 public static class AiTaskExecute
 {
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        var pos = e.fv("pos");
-        foreach (var g in e.groups(AiTaskColumns.OnMech))
+        foreach (var g in e.groups(ExecuteColumns.OnExecute))
         {
-            var c = new AiTaskColumns(g);
+            var c = new ExecuteColumns(g);
             foreach (var t in c)
             {
                 int i = t.index;
@@ -34,8 +60,8 @@ public static class AiTaskExecute
                 switch (kind)
                 {
                     case TaskKind.ADVANCE_LEG: advance_leg(c, t); break;
-                    case TaskKind.CAPTURE_TOWN: capture(world, c, t, pos, dt); break;
-                    case TaskKind.RELEASE_LOITER_ALL: release(world, c, t); break;
+                    case TaskKind.CAPTURE_TOWN: capture(world, c, t, dt); break;
+                    case TaskKind.RELEASE_LOITER_ALL: release(c, t); break;
                     // the supply runs its own four phases (`Systems/AI/Supply/`)
                     case TaskKind.SUPPLY: break;
                 }
@@ -55,13 +81,13 @@ public static class AiTaskExecute
     /// <summary>A town: drive to its ring, stand in it until the town is ours, then
     /// hold it for the time the policy asked for.  `Waves` owns the ownership, so the
     /// middle phase is a reading, not a capture.</summary>
-    private static void capture(World world, AiTaskColumns c, AiTaskRow t, FView pos, float dt)
+    private static void capture(World world, ExecuteColumns c, AiTaskRow t, float dt)
     {
         int i = t.index;
         int town = c.town[i];
         if (town >= world.towns.Count) { c.flags[i] |= TaskFlag.FAILED; return; }
         var target = world.towns[town];
-        bool ours = target.owner == world.ecs.uv("faction")[t.eid];
+        bool ours = target.owner == c.faction[i];
         switch (c.phase[i])
         {
             case TaskPhase.PLAN:
@@ -70,7 +96,7 @@ public static class AiTaskExecute
             case TaskPhase.MOVE:
                 if (ours) { stand(c, i); break; }
                 if (TaskFlag.has(c.flags[i], TaskFlag.ARRIVED)) { c.phase[i] = TaskPhase.CAPTURING; break; }
-                if (MathUtil.dist2d(pos.get(t.eid, 0), pos.get(t.eid, 2), target.x, target.z)
+                if (MathUtil.dist2d(c.pos[i * 3], c.pos[i * 3 + 2], target.x, target.z)
                     <= Raid.TOWN_STOP)
                     c.phase[i] = TaskPhase.CAPTURING;
                 break;
@@ -96,11 +122,34 @@ public static class AiTaskExecute
     /// <summary>The snapshot of loitering rounds all went out: `AiDisperse` counts
     /// them in `ai_task_progress`, and the arms that could have carried them are the
     /// part that fails.</summary>
-    private static void release(World world, AiTaskColumns c, AiTaskRow t)
+    private static void release(ExecuteColumns c, AiTaskRow t)
     {
         int i = t.index;
         if (c.progress[i] >= (int)c.limit[i]) { c.flags[i] |= TaskFlag.SUCCEEDED; return; }
-        if (!AiDisperse.has_round(world, t.eid) && !AiDisperse.has_arm(world, t.eid))
-            c.flags[i] |= TaskFlag.FAILED;
+        if (!has_round(c, i) && !has_arm(c, i)) c.flags[i] |= TaskFlag.FAILED;
+    }
+
+    /// <summary>Is a loitering round left in an arm that still has one?</summary>
+    private static bool has_round(ExecuteColumns c, int i)
+    {
+        for (int arm = 0; arm < 2; arm++)
+        {
+            if (c.weapon[i * 2 + arm] != Defs.WID_LOITER) continue;
+            if (c.mag[i * 2 + arm] + c.ammo[i * 2 + arm] <= 0) continue;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>...and is the arm itself still there to fire it?</summary>
+    private static bool has_arm(ExecuteColumns c, int i)
+    {
+        for (int arm = 0; arm < 2; arm++)
+        {
+            if (c.weapon[i * 2 + arm] != Defs.WID_LOITER) continue;
+            if (c.arm_hp[i * 2 + arm] <= 0f) continue;
+            return true;
+        }
+        return false;
     }
 }

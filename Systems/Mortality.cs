@@ -37,26 +37,27 @@ public static class Mortality
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        var ids = world.units();
-        if (ids.Length > 0)
+        // the judgement, on the two pools of health there are: a hull's and a round's.
+        // Both walk rows, and neither destroys anything itself - the verdict is
+        // `mark_deleted`, which the tick's commit reaps
+        foreach (var g in e.groups(HullDeathColumns.names))
         {
-            var hp = e.fv("hp");
-            foreach (int eid in ids)
+            var c = new HullDeathColumns(g);
+            foreach (int i in c)
             {
-                if (hp[eid] <= 0f) _kill(world, eid);
+                if (c.hp[i] <= 0f) _kill(world, c.ids[i]);
             }
         }
         // second channel: a round in the air carries health too.  Same question,
         // same one-writer rule - `Combat.apply` took the points off, this decides
         // that the pool is empty - but a very different death: a shot-down missile
         // does not go up as a warhead.
-        var mis = world.interceptable();
-        if (mis.Length > 0)
+        foreach (var g in e.groups(RoundDeathColumns.names))
         {
-            var hp = e.fv("hp");
-            foreach (int eid in mis)
+            var c = new RoundDeathColumns(g);
+            foreach (int i in c)
             {
-                if (hp[eid] <= 0f) _kill_round(world, eid);
+                if (c.hp[i] <= 0f) _kill_round(world, c.ids[i]);
             }
         }
     }
@@ -212,4 +213,38 @@ public static class Mortality
             e.uv("wreck_kind")[eid] = (byte)kind;
         });
     }
+}
+
+/// <summary>The hulls whose health may have run out: everything a round can hit and
+/// everything that can be damaged, which is what the `unit` tag says.</summary>
+public sealed class HullDeathColumns : Columns<int>
+{
+    public float[] hp = null!;
+
+    public static readonly string[] names = { "unit", "hp" };
+
+    public HullDeathColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g) { hp = g.f("hp"); }
+
+    public override int row(int i) => i;
+}
+
+/// <summary>...and the rounds that carry a pool of their own: a missile can be shot
+/// down, a bullet cannot.</summary>
+public sealed class RoundDeathColumns : Columns<int>
+{
+    public float[] hp = null!;
+
+    public static readonly string[] names = { "interceptable", "hp" };
+
+    public RoundDeathColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g) { hp = g.f("hp"); }
+
+    public override int row(int i) => i;
 }

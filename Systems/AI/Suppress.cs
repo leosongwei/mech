@@ -140,7 +140,6 @@ public static class Suppress
 
     private static readonly string[] BEAM_TGT = { "beam_tgt" };
     private static readonly string[] LOCKABLE = { "lockable" };
-    private static readonly string[] BLAST = { "blast" };
 
     public static void run(World world, float dt)
     {
@@ -285,24 +284,26 @@ public static class Suppress
         }
 
         // ---- 4. the bursts ---------------------------------------------------
-        int bl = e.query_into(BLAST, ref s.blasts);
-        for (int b = 0; b < bl; b++)
+        foreach (var g in e.groups(BlastColumns.names))
         {
-            int bid = s.blasts[b];
-            var p = e.fv("pos").get3(bid);
-            byte bf = e.uv("faction")[bid];
-            var (ci, cj) = grid.cell_of(p.x, p.z);
-            int bn = grid.box_into(ci, cj, (int)(HEAR * grid.inv) + 1,
-                                   ref s.box_ids, ref s.box_pos);
-            for (int k = 0; k < bn; k++)
+            var c = new BlastColumns(g);
+            foreach (int b in c)
             {
-                int id = s.box_ids[k];
-                int who = id < s.idx.Length ? s.idx[id] : -1;
-                if (who < 0 || s.fac[who] == bf) continue;
-                float dx = p.x - s.px[who], dy = p.y - s.py[who], dz = p.z - s.pz[who];
-                if (MathF.Sqrt(dx * dx + dy * dy + dz * dz) > HEAR) continue;
-                Wheel.mark(s.arch[who].f("alarm"), s.row[who],
-                           Wheel.slot_of(MathF.Atan2(dz, dx)), Wheel.ALARM_LIFE, Wheel.BLAST_W);
+                var p = new Vec3(c.pos[b * 3], c.pos[b * 3 + 1], c.pos[b * 3 + 2]);
+                byte bf = c.faction[b];
+                var (ci, cj) = grid.cell_of(p.x, p.z);
+                int bn = grid.box_into(ci, cj, (int)(HEAR * grid.inv) + 1,
+                                       ref s.box_ids, ref s.box_pos);
+                for (int k = 0; k < bn; k++)
+                {
+                    int id = s.box_ids[k];
+                    int who = id < s.idx.Length ? s.idx[id] : -1;
+                    if (who < 0 || s.fac[who] == bf) continue;
+                    float dx = p.x - s.px[who], dy = p.y - s.py[who], dz = p.z - s.pz[who];
+                    if (MathF.Sqrt(dx * dx + dy * dy + dz * dz) > HEAR) continue;
+                    Wheel.mark(s.arch[who].f("alarm"), s.row[who],
+                               Wheel.slot_of(MathF.Atan2(dz, dx)), Wheel.ALARM_LIFE, Wheel.BLAST_W);
+                }
             }
         }
     }

@@ -25,7 +25,7 @@ namespace Mech.Server.Systems.Movement;
 public static class CrewDrive
 {
     /// <summary>One tick of an AI mech's legs.</summary>
-    public static void legs(World world, MoveRow r, float dt)
+    public static void legs(World world, MoveRow r, CrewDriveColumns c, float dt)
     {
         float top = Defs.UNIT_DEFS[r.etype].speed;
         float speed = MathF.Min(r.nav_speed, top);
@@ -35,16 +35,14 @@ public static class CrewDrive
             return;
         }
         Drive.target(world, r, Drive.LEGS_ARRIVE, out float ax, out float az);
-        var e = world.ecs;
-        int eid = r.eid;
-        if (e.uv("ai_man_on")[eid] == AiManeuver.ON)
+        if (c.man_on[r.index] == AiManeuver.ON)
         {
             float px = r.pos.x, pz = r.pos.z;
             float dx = ax - px, dz = az - pz;
             float d = MathF.Sqrt(dx * dx + dz * dz);
             if (d > 1e-3f)
             {
-                float phase = e.fv("ai_man_phase")[eid];
+                float phase = c.man_phase[r.index];
                 // the offset fades out at the way point itself
                 float room = MathF.Min(1f, d / Defs.AI_MAN_FADE);
                 float amp = Defs.AI_MAN_AMP * MathF.Sin(phase) * room;
@@ -63,5 +61,28 @@ public static class CrewDrive
             }
         }
         Drive.drive(world, r, ax, az, speed);
+    }
+}
+
+/// <summary>A crew's machine: the hull's own columns plus the manoeuvre the crew asked
+/// for this tick (`Systems/AI/Behaviors/AiManeuver.cs`).  The offset is the one thing a
+/// crew may add to a route, so it is bound beside the legs that consume it.</summary>
+public sealed class CrewDriveColumns : MoveColumns
+{
+    public byte[] man_on = null!;
+    public float[] man_phase = null!;
+
+    /// <summary>Every mech a crew drives: the mover, plus the weave's two words.</summary>
+    public static readonly string[] OnCrewMech =
+        Components.Cat(OnMech, AiTags.CREW, "ai_man_on", "ai_man_phase");
+
+    public CrewDriveColumns(Group g) : base(g) { }
+
+    public override string[] Names => OnCrewMech;
+
+    protected override void bind(Group g)
+    {
+        base.bind(g);
+        man_on = g.u8("ai_man_on"); man_phase = g.f("ai_man_phase");
     }
 }

@@ -673,8 +673,6 @@ public sealed class World
 
     public int[] smoke_puffs() => ecs.query("smoke");
 
-    public int[] blasts() => ecs.query("blast");
-
     /// <summary>Rounds in the air that can be fought: the missiles.</summary>
     public int[] interceptable() => ecs.query("interceptable");
 

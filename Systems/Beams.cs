@@ -100,85 +100,83 @@ public static class Beams
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        var ids = e.query("beam_tgt");
-        if (ids.Length == 0) return;
-        var tgt = e.iv("beam_tgt");
-        var age = e.fv("beam_age");
-        var seen = e.fv("beam_seen");
-        var ok = e.uv("beam_ok");
-        var lit = e.uv("beam_lit");
         // the bodies a beam can be stopped by, asked once: a laser is a line and a hull
         // is a sphere, so whatever crosses one of these first is where the light ended
         var hulls = e.query("lockable");
-        foreach (int eid in ids)
+        foreach (var g in e.groups(LauncherColumns.names))
         {
-            // most designators hold nothing most of the time: one pass over the
-            // four ids is the whole cost of a hull that is not steering a round
-            bool any = false;
-            for (int ch = 0; ch < Defs.BEAM_CHANNELS && !any; ch++) any = tgt.get(eid, ch) >= 0;
-            if (!any) continue;
-            int mine = e.uv("faction")[eid];
-            // the sight head is the laser's aperture, and the window it can be
-            // pointed in is the pilot's own picture
-            var (eye, sy, sp) = Weapons.aim_of(world, eid);
-            var sight = MathUtil.dir_from(sy, sp);
-            float cone = Defs.BEAM_CONE;
-            for (int ch = 0; ch < Defs.BEAM_CHANNELS; ch++)
+            var c = new LauncherColumns(g);
+            foreach (int i in c)
             {
-                int tid = tgt.get(eid, ch);
-                if (tid < 0) continue;
-                age.set(eid, ch, age.get(eid, ch) + dt);
-                if (!e.is_alive(tid) || e.uv("faction")[tid] == mine || !e.has(tid, "lockable"))
+                int eid = c.ids[i];
+                // most designators hold nothing most of the time: one pass over the
+                // four ids is the whole cost of a hull that is not steering a round
+                bool any = false;
+                for (int ch = 0; ch < Defs.BEAM_CHANNELS && !any; ch++)
+                    any = c.tgt[i * Defs.BEAM_CHANNELS + ch] >= 0;
+                if (!any) continue;
+                int mine = c.faction[i];
+                // the sight head is the laser's aperture, and the window it can be
+                // pointed in is the pilot's own picture
+                var (eye, sy, sp) = Weapons.aim_of(world, eid);
+                var sight = MathUtil.dir_from(sy, sp);
+                float cone = Defs.BEAM_CONE;
+                for (int ch = 0; ch < Defs.BEAM_CHANNELS; ch++)
                 {
-                    free(world, eid, ch);
-                    continue;
+                    int k = i * Defs.BEAM_CHANNELS + ch;
+                    int tid = c.tgt[k];
+                    if (tid < 0) continue;
+                    c.age[k] += dt;
+                    if (!e.is_alive(tid) || e.uv("faction")[tid] == mine || !e.has(tid, "lockable"))
+                    {
+                        free(world, eid, ch);
+                        continue;
+                    }
+                    var body = e.fv("pos").get3(tid);
+                    float h = Defs.UNIT_DEFS[e.uv("etype")[tid]].height * 0.5f;
+                    var at = new Vec3(body.x, body.y + h, body.z);
+                    bool known = _in_window(eye, sight, cone, at)
+                                 && Visibility.source(world, eid, tid, at) != VisibilitySource.None;
+                    bool physical = _in_window(eye, sight, cone, at)
+                                    && Sight.clear(world, eye, at, Sight.LOS_STEP);
+                    if (known)
+                    {
+                        _sample(world, eid, ch, tid, dt);
+                    }
+                    else
+                    {
+                        // the sight is cut: the channel walks on at the velocity and
+                        // pull it was measured making.  Past `BEAM_MEMORY` the walk
+                        // stops - a guess that old is not worth flying - but the
+                        // *lock* stays: the hull is this machine's, and a hull that
+                        // comes back into the cone gets its line back the tick it is
+                        // seen again
+                        float blind = c.seen[k] + dt;
+                        c.seen[k] = blind;
+                        if (blind <= Defs.BEAM_MEMORY) _walk(world, eid, ch, dt);
+                    }
+                    var point = c.point_at(i, ch);
+                    // a target that has walked out of the picture takes its line with
+                    // it: the sight head cannot point where the glass does not see
+                    if (!_in_window(eye, sight, cone, point))
+                    {
+                        free(world, eid, ch);
+                        continue;
+                    }
+                    // the channel is lit while the computer has something to point at:
+                    // the hull itself, or a guess worth flying.  Dark after that, and
+                    // still *held* - which is the difference between a lock that
+                    // outlasts a screen and one that dies with it
+                    c.ok[k] = c.seen[k] <= Defs.BEAM_MEMORY ? (byte)1 : (byte)0;
+                    // the one byte the target's warning receiver reads: *is* this
+                    // channel's laser on that hull this tick.  The line is the one the
+                    // computer steers - out of the sight head at the aim point it holds
+                    // - so a hull the beam leads hard enough, a screen, or a body in
+                    // between all put the beam off it, and the receiver stays quiet
+                    // while the channel walks on a guess
+                    c.lit[k] = physical && body_hit(world, eye, _dir(eye, point), tid, eid,
+                                                    hulls, out _) ? (byte)1 : (byte)0;
                 }
-                var body = e.fv("pos").get3(tid);
-                float h = Defs.UNIT_DEFS[e.uv("etype")[tid]].height * 0.5f;
-                var at = new Vec3(body.x, body.y + h, body.z);
-                bool known = _in_window(eye, sight, cone, at)
-                             && Visibility.source(world, eid, tid, at) != VisibilitySource.None;
-                bool physical = _in_window(eye, sight, cone, at)
-                                && Sight.clear(world, eye, at, Sight.LOS_STEP);
-                if (known)
-                {
-                    _sample(world, eid, ch, tid, dt);
-                }
-                else
-                {
-                    // the sight is cut: the channel walks on at the velocity and
-                    // pull it was measured making.  Past `BEAM_MEMORY` the walk
-                    // stops - a guess that old is not worth flying - but the
-                    // *lock* stays: the hull is this machine's, and a hull that
-                    // comes back into the cone gets its line back the tick it is
-                    // seen again
-                    float blind = seen.get(eid, ch) + dt;
-                    seen.set(eid, ch, blind);
-                    if (blind <= Defs.BEAM_MEMORY) _walk(world, eid, ch, dt);
-                }
-                var mem = e.fv("beam_mem");
-                var point = new Vec3(mem.get(eid, ch * 3), mem.get(eid, ch * 3 + 1),
-                                     mem.get(eid, ch * 3 + 2));
-                // a target that has walked out of the picture takes its line with
-                // it: the sight head cannot point where the glass does not see
-                if (!_in_window(eye, sight, cone, point))
-                {
-                    free(world, eid, ch);
-                    continue;
-                }
-                // the channel is lit while the computer has something to point at:
-                // the hull itself, or a guess worth flying.  Dark after that, and
-                // still *held* - which is the difference between a lock that
-                // outlasts a screen and one that dies with it
-                ok.set(eid, ch, seen.get(eid, ch) <= Defs.BEAM_MEMORY ? (byte)1 : (byte)0);
-                // the one byte the target's warning receiver reads: *is* this channel's
-                // laser on that hull this tick.  The line is the one the computer
-                // steers - out of the sight head at the aim point it holds - so a hull
-                // the beam leads hard enough, a screen, or a body in between all put
-                // the beam off it, and the receiver stays quiet while the channel walks
-                // on a guess
-                lit.set(eid, ch, physical && body_hit(world, eye, _dir(eye, point), tid, eid, hulls,
-                                                     out _) ? (byte)1 : (byte)0);
             }
         }
     }
@@ -409,4 +407,55 @@ public static class Beams
             if (on) into.Add(did);
         }
     }
+}
+
+/// <summary>A designator's own columns: the four channels it steers, the track each of
+/// them holds (a point, a velocity, the pull those samples imply), and the four
+/// verdicts the receiving end reads - dark, seen-age, lit.  A hull that can fire a
+/// beam rider carries all of it (`Components.BEAM_COMPS`), and a round never does.
+/// </summary>
+public sealed class LauncherColumns : Columns<int>
+{
+    /// <summary>The archetype these rows live in: a round looks its launcher up by
+    /// entity id, and this is what says whether a bound schema is the right one.</summary>
+    public Archetype arch = null!;
+    public int[] tgt = null!;
+    public float[] age = null!, seen = null!, mem = null!, mvel = null!, macc = null!;
+    public byte[] ok = null!, lit = null!, faction = null!;
+
+    public static readonly string[] names =
+    {
+        "beam_tgt", "beam_age", "beam_seen", "beam_ok", "beam_lit",
+        "beam_mem", "beam_vel", "beam_acc", "faction",
+    };
+
+    /// <summary>Lanes per row: a channel's flag, and (three or two floats each) its
+    /// point, velocity and pull (`Ecs/Components.cs`).</summary>
+    public const int LANES = Defs.BEAM_CHANNELS;
+    public const int MEM_STRIDE = LANES * 3;
+    public const int ACC_STRIDE = LANES * 2;
+
+    public Vec3 point_at(int i, int ch) => new(mem[i * MEM_STRIDE + ch * 3],
+                                              mem[i * MEM_STRIDE + ch * 3 + 1],
+                                              mem[i * MEM_STRIDE + ch * 3 + 2]);
+    public Vec3 tvel_at(int i, int ch) => new(mvel[i * MEM_STRIDE + ch * 3],
+                                              mvel[i * MEM_STRIDE + ch * 3 + 1],
+                                              mvel[i * MEM_STRIDE + ch * 3 + 2]);
+    public Vec3 tacc_at(int i, int ch) => new(macc[i * ACC_STRIDE + ch * 2], 0f,
+                                              macc[i * ACC_STRIDE + ch * 2 + 1]);
+
+    public LauncherColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g)
+    {
+        arch = g.arch;
+        tgt = g.i("beam_tgt"); age = g.f("beam_age"); seen = g.f("beam_seen");
+        ok = g.u8("beam_ok"); lit = g.u8("beam_lit");
+        mem = g.f("beam_mem"); mvel = g.f("beam_vel"); macc = g.f("beam_acc");
+        faction = g.u8("faction");
+    }
+
+    public override int row(int i) => i;
 }

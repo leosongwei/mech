@@ -46,7 +46,11 @@ public static partial class Mech
                 var c = new MoveColumns(g);
                 // a crew's machine picks its own aim point (`CrewDrive`) and the
                 // shared legs walk it; a pilot's command is already in `vel_cmd`
-                if (g.has(AiTags.CREW)) foreach (var r in c) CrewDrive.legs(world, r, dt);
+                if (g.has(AiTags.CREW))
+                {
+                    var crew = new CrewDriveColumns(g);
+                    foreach (var r in c) CrewDrive.legs(world, r, crew, dt);
+                }
                 Integrate.turn_legs(c, dt);
             }
         }

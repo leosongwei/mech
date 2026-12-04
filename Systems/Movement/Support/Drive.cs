@@ -68,7 +68,7 @@ public static class Drive
             // "there is no route" (`Systems/AI/Nav/AiNavigate.cs`)
             float bx = ax - r.pos.x, bz = az - r.pos.z;
             if (bx * bx + bz * bz <= radius * radius)
-                note(world, r, -1, 0, ax, az, skipped: false);
+                r.note_arrival(-1, 0, ax, az, skipped: false);
             return;
         }
         int was = r.path_i;
@@ -82,24 +82,9 @@ public static class Drive
             var (wx, wz) = Nav.at(route, k);
             float d = MathUtil.dist2d(r.pos.x, r.pos.z, wx, wz);
             float rad = Nav.arrive(route, k) is float own ? MathF.Min(radius, own) : radius;
-            note(world, r, r.nav_route, k, wx, wz, skipped: d > rad);
+            r.note_arrival(r.nav_route, k, wx, wz, skipped: d > rad);
         }
         (ax, az) = Nav.at(route, r.path_i);
-    }
-
-    /// <summary>Record this tick's answer for the mission: the way point the driver
-    /// really reached, which route it belongs to, and whether it was reached or only
-    /// left behind.  The mission layer reads it and clears it
-    /// (`Systems/AI/Nav/AiNavigate.cs`), so one arrival is consumed once.</summary>
-    private static void note(World world, MoveRow r, int route, int leg,
-                             float x, float z, bool skipped)
-    {
-        var e = world.ecs;
-        e.iv("arr_route")[r.eid] = route;
-        e.iv("arr_leg")[r.eid] = leg;
-        e.fv("arr_x")[r.eid] = x;
-        e.fv("arr_z")[r.eid] = z;
-        e.uv("arr_skip")[r.eid] = skipped ? (byte)1 : (byte)0;
     }
 
     /// <summary>Walk a hull at its intent: the command is the direction to the way

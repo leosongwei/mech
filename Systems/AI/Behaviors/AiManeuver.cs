@@ -33,6 +33,27 @@
 
 namespace Mech.Server.Systems.AI;
 
+/// <summary>A mech's mission plus the work order's countdown: the weave stands down
+/// while the hull is at the wrench, and that is one number of the same row.</summary>
+public sealed class ManeuverColumns : AiTaskColumns
+{
+    public float[] work = null!;
+
+    /// <summary>Every mech with a mission, plus the countdown the gate reads.</summary>
+    public static readonly string[] OnManeuver =
+        Components.Cat(OnMech, "work_remaining_time");
+
+    public ManeuverColumns(Group g) : base(g) { }
+
+    public override string[] Names => OnManeuver;
+
+    protected override void bind(Group g)
+    {
+        base.bind(g);
+        work = g.f("work_remaining_time");
+    }
+}
+
 public static class AiManeuver
 {
     public const byte OFF = 0;
@@ -42,10 +63,9 @@ public static class AiManeuver
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        var pos = e.fv("pos");
-        foreach (var g in e.groups(AiTaskColumns.OnMech))
+        foreach (var g in e.groups(ManeuverColumns.OnManeuver))
         {
-            var c = new AiTaskColumns(g);
+            var c = new ManeuverColumns(g);
             var crew = new CrewColumns(g);
             foreach (var t in c)
             {
@@ -53,8 +73,8 @@ public static class AiManeuver
                 int eid = t.eid;
                 // seeded once, per hull: the offset the machine's weave starts from
                 if (c.man_phase[i] == 0f) c.man_phase[i] = _seed(eid);
-                bool eligible = eligible_for(world, c, crew, i);
-                _watch(c, i, pos, dt, eligible);
+                bool eligible = eligible_for(c, crew, i);
+                _watch(c, i, dt, eligible);
                 if (c.man_on[i] != ON) continue;
                 float rate = MathUtil.TAU / Defs.AI_MAN_PERIOD;
                 c.man_phase[i] = MathF.IEEERemainder(c.man_phase[i] + rate * dt, MathUtil.TAU);
@@ -65,12 +85,12 @@ public static class AiManeuver
     /// <summary>§5.5's conditions, in order of how often they change: the task is
     /// marching, the machine is not servicing, the target is a ground target at long
     /// range and in sight, and the hull is not in the middle of a turn.</summary>
-    private static bool eligible_for(World world, AiTaskColumns c, CrewColumns crew, int i)
+    private static bool eligible_for(ManeuverColumns c, CrewColumns crew, int i)
     {
         if (c.kind[i] == TaskKind.NONE) return false;
         byte phase = c.phase[i];
         if (phase != TaskPhase.MOVE && phase != TaskPhase.RETURNING) return false;
-        if (WorkGate.busy(world, crew.ids[i])) return false;
+        if (WorkGate.busy(c.work[i])) return false;
         // a target it is working, seen now, far enough out to be worth weaving about
         if (crew.belief[i * 8 + 7] <= 0.5f) return false;
         if (crew.belief[i * 8 + 6] > 0f) return false;            // memory, not a sighting
@@ -86,7 +106,7 @@ public static class AiManeuver
 
     /// <summary>Switch the weave on or off, and run the progress window that decides
     /// whether it is doing anything.</summary>
-    private static void _watch(AiTaskColumns c, int i, FView pos, float dt, bool eligible)
+    private static void _watch(ManeuverColumns c, int i, float dt, bool eligible)
     {
         int eid = c.ids[i];
         if (c.man_on[i] == GRACE)
@@ -105,7 +125,7 @@ public static class AiManeuver
         // the window measures progress *along* the route: the distance to the point
         // the driver is aiming at, which a lateral swing leaves alone and a stall does
         // not
-        float goal = _dist_to_aim(pos, c, i);
+        float goal = _dist_to_aim(c, i);
         c.man_win[i] += dt;
         if (goal < c.man_best[i]) c.man_best[i] = goal;
         if (c.man_win[i] < Defs.AI_MAN_WINDOW) return;
@@ -121,12 +141,8 @@ public static class AiManeuver
 
     /// <summary>How far the hull still has to go: to the point the task is working,
     /// which is what a weave leaves alone and a stall does not.</summary>
-    private static float _dist_to_aim(FView pos, AiTaskColumns c, int i)
-    {
-        int eid = c.ids[i];
-        float px = pos.get(eid, 0), pz = pos.get(eid, 2);
-        return MathUtil.dist2d(px, pz, c.x[i], c.z[i]);
-    }
+    private static float _dist_to_aim(ManeuverColumns c, int i) =>
+        MathUtil.dist2d(c.pos[i * 3], c.pos[i * 3 + 2], c.x[i], c.z[i]);
 
     private static float _seed(int eid) =>
         (eid * 0.61803399f % 1f) * MathUtil.TAU;

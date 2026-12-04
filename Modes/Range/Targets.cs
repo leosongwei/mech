@@ -323,16 +323,16 @@ public sealed class Targets
     /// single glitchy vehicle).</summary>
     private static List<(float x, float z)> _occupied(World world)
     {
-        var e = world.ecs;
-        var ids = world.all_units();
-        var kind = e.uv("etype");
-        var pos = e.fv("pos");
         var outv = new List<(float x, float z)>();
-        foreach (var eid in ids)
+        foreach (var g in world.ecs.groups(OccupiedColumns.names))
         {
-            int k = kind[eid];
-            if (k == Defs.ETYPE_APC || k == Defs.ETYPE_DEBRIS || k == Defs.ETYPE_CORPSE)
-                outv.Add((pos.get(eid, 0), pos.get(eid, 2)));
+            var c = new OccupiedColumns(g);
+            foreach (int i in c)
+            {
+                int k = c.etype[i];
+                if (k == Defs.ETYPE_APC || k == Defs.ETYPE_DEBRIS || k == Defs.ETYPE_CORPSE)
+                    outv.Add((c.pos[i * 3], c.pos[i * 3 + 2]));
+            }
         }
         return outv;
     }
@@ -346,4 +346,28 @@ public sealed class Targets
         if (MathF.Abs(world.terrain.height_at(x, z - 25f) - h) > MAX_SLOPE) return false;
         return true;
     }
+}
+
+/// <summary>Every entity drawn as a unit row: a hull, a wreck, a corpse.  The spot a
+/// fresh target may not reuse is the one an APC stands on and the one a wreck still
+/// occupies, so the schema carries what the filter reads - the type, the ground point,
+/// and the hp that says whether it is still alive.
+/// </summary>
+public sealed class OccupiedColumns : Columns<int>
+{
+    public byte[] etype = null!;
+    public float[] hp = null!, pos = null!;
+
+    public static readonly string[] names = { "etype", "hp", "pos" };
+
+    public OccupiedColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g)
+    {
+        etype = g.u8("etype"); hp = g.f("hp"); pos = g.f("pos");
+    }
+
+    public override int row(int i) => i;
 }

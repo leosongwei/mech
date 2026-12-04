@@ -126,22 +126,58 @@ public static class Scan
         var etype_t = world.scan_etype;
         Array.Fill(fac_t, (sbyte)-1);
         Array.Clear(world.scan_lock);
-        foreach (var g in e.groups("combat", "faction", "etype"))
+        foreach (var g in e.groups(CombatScanColumns.names))
         {
-            var fac = g.u8("faction");
-            var etype = g.u8("etype");
-            var ids = g.ids;
-            for (int k = 0; k < g.n; k++)
+            var c = new CombatScanColumns(g);
+            foreach (int k in c)
             {
-                int id = ids[k];
-                fac_t[id] = (sbyte)fac[k];
-                etype_t[id] = etype[k];
+                int id = c.ids[k];
+                fac_t[id] = (sbyte)c.faction[k];
+                etype_t[id] = c.etype[k];
             }
         }
-        foreach (var g in e.groups("lockable"))
+        foreach (var g in e.groups(LockableColumns.names))
         {
-            var ids = g.ids;
-            for (int k = 0; k < g.n; k++) world.scan_lock[ids[k]] = 1;
+            var c = new LockableColumns(g);
+            foreach (int k in c) world.scan_lock[c.ids[k]] = 1;
         }
     }
+}
+
+/// <summary>The two words the candidate filter reads off a hull: which side it fights
+/// for and what it is (its type gives the deck's height and the recognition range).
+/// A `combat` hull is one that may be fought at all - a wreck, a corpse and a puff are
+/// out of the table by construction.</summary>
+public sealed class CombatScanColumns : Columns<int>
+{
+    public byte[] faction = null!, etype = null!;
+
+    public static readonly string[] names = { "combat", "faction", "etype" };
+
+    public CombatScanColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g)
+    {
+        faction = g.u8("faction"); etype = g.u8("etype");
+    }
+
+    public override int row(int i) => i;
+}
+
+/// <summary>Every hull a seeker may lock: one component, so the schema is the query.
+/// `Scan.candidates` reads the same table for the same reason - a round that can lock
+/// it can find it.</summary>
+public sealed class LockableColumns : Columns<int>
+{
+    public static readonly string[] names = { "lockable" };
+
+    public LockableColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g) { }
+
+    public override int row(int i) => i;
 }

@@ -35,7 +35,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Mech.Server.Systems;
 
-public sealed class SeekerColumns : Flights.RoundColumns
+public class SeekerColumns : Flights.RoundColumns
 {
     public int[] target = null!;
     public float[] mem = null!, memv = null!;

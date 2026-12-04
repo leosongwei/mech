@@ -79,7 +79,7 @@ public static class TaskFlag
 
 /// <summary>Every task column, bound once per archetype.  `Names` is the query: the
 /// AI mech component set (`Components.AI_TASK_COMPS`) narrowed by `mech_ai`.</summary>
-public sealed class AiTaskColumns : Columns<AiTaskRow>
+public class AiTaskColumns : Columns<AiTaskRow>
 {
     public int[] id = null!, progress = null!, next_progress = null!;
     public int[] lane_cursor = null!, route_id = null!, route_seq = null!, pub_seq = null!;

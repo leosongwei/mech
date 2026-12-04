@@ -18,14 +18,18 @@
 
 namespace Mech.Server.Systems.AI;
 
-public sealed class FrontColumns : CrewColumns
+/// <summary>A mech crew's mission, narrowed to the ones walking a lane: the task
+/// columns, plus the one tag that says a front is this hull's job.  `OnFrontMech` is
+/// the query, so the mission is a component set and not a test inside the loop.
+/// </summary>
+public sealed class FrontTaskColumns : AiTaskColumns
 {
-    private static readonly string[] front_names = Components.Cat(names, AiTags.FRONT);
-    public static readonly string[] OnFront = front_names;
+    /// <summary>Every mech walking a lane.</summary>
+    public static readonly string[] OnFrontMech = Components.Cat(OnMech, AiTags.FRONT);
 
-    public FrontColumns(Group g) : base(g) { }
+    public FrontTaskColumns(Group g) : base(g) { }
 
-    public override string[] Names => front_names;
+    public override string[] Names => OnFrontMech;
 }
 
 public static class AiTaskFront
@@ -33,11 +37,9 @@ public static class AiTaskFront
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        foreach (var g in e.groups(AiTaskColumns.OnMech))
+        foreach (var g in e.groups(FrontTaskColumns.OnFrontMech))
         {
-            if (!g.has(AiTags.FRONT)) continue;
-            var c = new AiTaskColumns(g);
-            var crew = new CrewColumns(g);
+            var c = new FrontTaskColumns(g);
             foreach (var t in c)
             {
                 int i = t.index;
@@ -53,8 +55,8 @@ public static class AiTaskFront
                     cursor = Math.Max(cursor, c.progress[i]);
                     c.lane_cursor[i] = cursor;
                 }
-                var (tx, tz, next) = waypoint(world, crew.faction[i], crew.lane[i],
-                                              crew.pos[i * 3], crew.pos[i * 3 + 2], cursor);
+                var (tx, tz, next) = waypoint(world, c.faction[i], c.lane[i],
+                                              c.pos[i * 3], c.pos[i * 3 + 2], cursor);
                 AiTaskQueue.enqueue(t, AiTaskQueue.Record.of(
                     TaskKind.ADVANCE_LEG, 255, tx, tz, next, 0f));
             }

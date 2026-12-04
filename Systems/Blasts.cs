@@ -79,38 +79,46 @@ public static class Blasts
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        var ids = world.blasts();
-        if (ids.Length == 0) return;
-        var sph = world.sphere_table(dt);
-        var t = e.fv("blast_t");
-        foreach (int bid in ids)
+        // one column object per archetype, gathered before anything burns: the table
+        // of hit spheres is a stage snapshot and is only built when there is a burst
+        // to solve against it
+        var cols = new List<BlastColumns>();
+        foreach (var g in e.groups(BlastColumns.names))
         {
-            _burst(world, bid, sph);
-            t[bid] = t[bid] - dt;
-            if (t[bid] <= 0f) e.mark_deleted(bid);
+            if (g.n == 0) continue;
+            cols.Add(new BlastColumns(g));
+        }
+        if (cols.Count == 0) return;
+        var sph = world.sphere_table(dt);
+        foreach (var c in cols)
+        {
+            foreach (int i in c)
+            {
+                _burst(world, c, i, sph);
+                c.t[i] -= dt;
+                if (c.t[i] <= 0f) e.mark_deleted(c.ids[i]);
+            }
         }
     }
 
     /// <summary>One burst against the whole battlefield: one reading per hull.</summary>
-    private static void _burst(World world, int bid, SphereTable sph)
+    private static void _burst(World world, BlastColumns c, int i, SphereTable sph)
     {
         var e = world.ecs;
-        var pw = e.fv("blast_power");
-        float ed = pw.get(bid, 0);
-        float er = pw.get(bid, 1);
+        float ed = c.power[i * 2], er = c.power[i * 2 + 1];
         if (ed <= 0f) return;
         if (sph.n == 0) return;
-        var p = e.fv("pos").get3(bid);
+        var p = new Vec3(c.pos[i * 3], c.pos[i * 3 + 1], c.pos[i * 3 + 2]);
         // who is named on it, with what and from how far: frozen at creation.  An
         // unnamed, unowned burst (a wreck going up) names nobody - it is not a kill
         // anyone made
-        var attrs = HitAttributions.from_blast(world, bid);
+        var attrs = HitAttributions.from_blast(world, c.ids[i]);
         // the burst as a weapon: area damage only, so `ad` is 0 and nothing here
         // can punch a plate
         var wd = new WeaponDef { ed = ed, er = er, ad = 0f, wid = attrs.wid };
-        int skip = e.iv("blast_skip")[bid];
-        int fac = e.uv("faction")[bid];
-        bool friendly = e.uv("blast_friendly")[bid] != 0;
+        int skip = c.skip[i];
+        int fac = c.faction[i];
+        bool friendly = c.friendly[i] != 0;
 
         // which spheres are inside the pattern
         int m = 0;
@@ -163,4 +171,34 @@ public static class Blasts
                           $"blast {d:F1} m");
         }
     }
+}
+
+/// <summary>The burst rows: what it is worth, how far it reaches, whose side it spares
+/// and how long it keeps burning.  Only `spawn` writes them; this pass reads them once
+/// per burst and counts the fuse down.
+/// </summary>
+public sealed class BlastColumns : Columns<int>
+{
+    public float[] pos = null!, power = null!, t = null!;
+    public byte[] faction = null!, friendly = null!;
+    public int[] skip = null!;
+
+    public static readonly string[] names =
+    {
+        "blast", "pos", "blast_power", "blast_t", "faction", "blast_friendly",
+        "blast_skip",
+    };
+
+    public BlastColumns(Group g) : base(g) { bind(g); }
+
+    public override string[] Names => names;
+
+    protected override void bind(Group g)
+    {
+        pos = g.f("pos"); power = g.f("blast_power"); t = g.f("blast_t");
+        faction = g.u8("faction"); friendly = g.u8("blast_friendly");
+        skip = g.i("blast_skip");
+    }
+
+    public override int row(int i) => i;
 }

@@ -17,7 +17,7 @@ namespace Mech.Server.Systems.Movement;
 /// <summary>What one moving hull owns: where it is, what it is doing, what it was
 /// told, and the machine's private state (`wheel_speed`, `backout_t`,
 /// `blocked_t`).</summary>
-public sealed class MoveColumns : Columns<MoveRow>
+public class MoveColumns : Columns<MoveRow>
 {
     public float[] pos = null!, vel = null!, vel_cmd = null!;
     public float[] leg_yaw = null!, yaw = null!, hp = null!;
@@ -26,12 +26,16 @@ public sealed class MoveColumns : Columns<MoveRow>
     public int[] nav_route = null!;
     public int[] path_i = null!;
     public byte[] etype = null!;
+    public int[] arr_route = null!, arr_leg = null!;
+    public float[] arr_x = null!, arr_z = null!;
+    public byte[] arr_skip = null!;
 
     internal static readonly string[] names =
     {
         "moves", "pos", "vel", "vel_cmd", "leg_yaw", "yaw", "hp", "etype",
         "wheel_speed", "backout_t", "blocked_t",
         "nav_route", "nav_x", "nav_z", "nav_speed", "path_i",
+        "arr_route", "arr_leg", "arr_x", "arr_z", "arr_skip",
     };
 
     // the three kinds of chassis, disjoint and complete over every mover: a hull
@@ -54,6 +58,9 @@ public sealed class MoveColumns : Columns<MoveRow>
         nav_route = g.i("nav_route");
         path_i = g.i("path_i");
         etype = g.u8("etype");
+        arr_route = g.i("arr_route"); arr_leg = g.i("arr_leg");
+        arr_x = g.f("arr_x"); arr_z = g.f("arr_z");
+        arr_skip = g.u8("arr_skip");
     }
 
     public override MoveRow row(int i) => new MoveRow(this, i);
@@ -105,6 +112,27 @@ public readonly struct MoveRow : IRow<MoveColumns>
     public float nav_x => _c.nav_x[i];
     public float nav_z => _c.nav_z[i];
     public float nav_speed => _c.nav_speed[i];
+
+    // this tick's arrival record: `note_arrival` is the driver's one write
+    // (`Systems/Movement/Support/Drive.cs`), `AiNavigate` the one reader.
+    // The five are one fact written together, so the driver records it at once and
+    // the mission layer clears it at once.
+    public ref int arr_route => ref _c.arr_route[i];
+    public ref int arr_leg => ref _c.arr_leg[i];
+    public ref float arr_x => ref _c.arr_x[i];
+    public ref float arr_z => ref _c.arr_z[i];
+    public ref byte arr_skip => ref _c.arr_skip[i];
+
+    /// <summary>Record the way point this tick's driving arrived at (or dropped
+    /// behind): `arr_leg` names the leg, `-1` means there is nothing to report.</summary>
+    public void note_arrival(int route, int leg, float x, float z, bool skipped)
+    {
+        arr_route = route;
+        arr_leg = leg;
+        arr_x = x;
+        arr_z = z;
+        arr_skip = skipped ? (byte)1 : (byte)0;
+    }
 }
 
 public static class Integrate

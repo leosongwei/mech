@@ -14,6 +14,27 @@
 
 namespace Mech.Server.Systems.AI;
 
+/// <summary>A mech's mission plus the wheel it offers its interest to: `tgt` is the
+/// alarm wheel's slot table (`Systems/AI/Support/Wheel.cs`), and only a mech carries
+/// one, so the schema is the query.</summary>
+public sealed class ObserveColumns : AiTaskColumns
+{
+    public float[] tgt = null!;
+
+    /// <summary>Every mech with a mission and a wheel behind its head.</summary>
+    public static readonly string[] OnObserve = Components.Cat(OnMech, "tgt");
+
+    public ObserveColumns(Group g) : base(g) { }
+
+    public override string[] Names => OnObserve;
+
+    protected override void bind(Group g)
+    {
+        base.bind(g);
+        tgt = g.f("tgt");
+    }
+}
+
 public static class AiObserve
 {
     /// <summary>s a task's interest lasts once it stops being renewed: the wheel ages
@@ -24,21 +45,17 @@ public static class AiObserve
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        var pos = e.fv("pos");
-        foreach (var g in e.groups(AiTaskColumns.OnMech))
+        foreach (var g in e.groups(ObserveColumns.OnObserve))
         {
-            if (!g.has("tgt")) continue;                  // a man carries no wheel
-            var c = new AiTaskColumns(g);
-            var tgt = g.f("tgt");
+            var c = new ObserveColumns(g);
             foreach (var t in c)
             {
                 int i = t.index;
                 if (!wants_look(c.phase[i], c.kind[i])) continue;
-                int eid = t.eid;
-                float dx = c.x[i] - pos.get(eid, 0), dz = c.z[i] - pos.get(eid, 2);
+                float dx = c.x[i] - c.pos[i * 3], dz = c.z[i] - c.pos[i * 3 + 2];
                 if (dx * dx + dz * dz < 1f) continue;
                 int slot = Wheel.slot_of(MathF.Atan2(dz, dx));
-                Wheel.mark(tgt, i, slot, INTEREST_LIFE, Wheel.TGT_W);
+                Wheel.mark(c.tgt, i, slot, INTEREST_LIFE, Wheel.TGT_W);
             }
         }
     }

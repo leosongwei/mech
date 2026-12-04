@@ -31,10 +31,13 @@ public class MoveColumns : Columns<MoveRow>
     public int[] arr_route = null!, arr_leg = null!;
     public float[] arr_x = null!, arr_z = null!;
     public byte[] arr_skip = null!;
-    /// <summary>The identity tags the drivers branch on, where the platform carries
-    /// them: a crew's machine picks its own aim point and weaves, a pilot's does not.
-    /// Bound as optional columns, so a driver's row answers for itself.</summary>
-    public byte[]? crew, man_on;
+    /// <summary>Whether this archetype is a crew's machine: an identity tag is a
+    /// component set, so the answer is a fact of the archetype and not of a buffer.
+    /// Set once in `bind`, and the row answers for itself.</summary>
+    public bool crew;
+    /// <summary>The weave's own two columns, where the platform carries them: a pilot's
+    /// machine has no manoeuvre and binds neither.</summary>
+    public byte[]? man_on;
     public float[]? man_phase;
 
     internal static readonly string[] names =
@@ -68,7 +71,7 @@ public class MoveColumns : Columns<MoveRow>
         arr_route = g.i("arr_route"); arr_leg = g.i("arr_leg");
         arr_x = g.f("arr_x"); arr_z = g.f("arr_z");
         arr_skip = g.u8("arr_skip");
-        crew = g.has(AiTags.CREW) ? g.u8(AiTags.CREW) : null;
+        crew = g.has(AiTags.CREW);
         man_on = g.has("ai_man_on") ? g.u8("ai_man_on") : null;
         man_phase = g.has("ai_man_phase") ? g.f("ai_man_phase") : null;
     }
@@ -119,7 +122,7 @@ public readonly struct MoveRow : IRow<MoveColumns>
 
     /// <summary>Driven by a crew: the one platform difference a driver reads
     /// (`Systems/Movement/Mech/CrewDrive.cs`).</summary>
-    public bool crew => _c.crew is not null && _c.crew[i] != 0;
+    public bool crew => _c.crew;
     /// <summary>`AiManeuver.ON` while this hull is weaving: the offset is the one thing
     /// a crew may add to a route.</summary>
     public bool weaving => _c.man_on is not null && _c.man_on[i] == AiManeuver.ON;

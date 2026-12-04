@@ -36,10 +36,10 @@ public sealed class AiMoveColumns : Columns<AiMoveRow>
     public int[] nav_route = null!, path_i = null!;
     public byte[] etype = null!, faction = null!, lane = null!, state = null!, cover = null!;
     public float[] belief = null!, eye = null!, work = null!;
-    /// <summary>The mission tag, on the hulls that carry it: a lane hull stops to work a
-    /// target it can see, a raider does not.  Bound as an optional column, so the row
-    /// answers the question and the pass carries nothing between its two loops.</summary>
-    public byte[]? front;
+    /// <summary>Whether this archetype is on the lane: an identity tag is a component
+    /// set, so the answer belongs to the archetype and is read once in `bind`.  A lane
+    /// hull stops to work a target it can see, a raider does not.</summary>
+    public bool front;
 
     private static readonly string[] names =
     {
@@ -70,7 +70,7 @@ public sealed class AiMoveColumns : Columns<AiMoveRow>
         state = g.u8("ai_state"); cover = g.u8("ai_cover");
         belief = g.f("ai_tgt"); eye = g.f("gaze_eye");
         work = g.f("work_remaining_time");
-        front = g.has(AiTags.FRONT) ? g.u8(AiTags.FRONT) : null;
+        front = g.has(AiTags.FRONT);
     }
 
     public override AiMoveRow row(int i) => new AiMoveRow(this, i);
@@ -136,7 +136,7 @@ public readonly struct AiMoveRow : IRow<AiMoveColumns>
     public float work => _c.work[i];
     /// <summary>Is this hull on the lane?  Only a lane hull has a stop-and-shoot
     /// tactic.</summary>
-    public bool on_front => _c.front is not null && _c.front[i] != 0;
+    public bool on_front => _c.front;
     public byte etype => _c.etype[i];
     /// <summary>The lane this hull walks, where it walks one.</summary>
     public byte lane => _c.lane[i];

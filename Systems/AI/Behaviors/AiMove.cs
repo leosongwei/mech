@@ -19,89 +19,68 @@
 
 namespace Mech.Server.Systems.AI;
 
-/// <summary>A crew's columns plus the driver's route cursor: everything the move slot
-/// publishes, in one schema.  `nav_*` is what this pass writes and the driver reads,
-/// and `path_i` is the cursor the publication resets - one row of one hull is the whole
-/// exchange, so they are bound together.
-/// </summary>
-public sealed class MoveBehaviorColumns : CrewColumns
-{
-    public int[] path_i = null!;
-
-    /// <summary>Every mech with a mission and the crew that publishes its route.</summary>
-    public static readonly string[] OnBehavior =
-        Components.Cat(Components.Cat(AiTaskColumns.OnMech, "path_i"), names);
-
-    public MoveBehaviorColumns(Group g) : base(g) { }
-
-    public override string[] Names => OnBehavior;
-
-    protected override void bind(Group g)
-    {
-        base.bind(g);
-        path_i = g.i("path_i");
-    }
-}
-
 public static class AiMove
 {
+    /// <summary>Every mech with a mission, plus the crew that publishes its route.</summary>
+    public static readonly string[] OnBehavior =
+        Components.Cat(AiTaskColumns.OnMech, CrewColumns.names);
+
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        foreach (var g in e.groups(MoveBehaviorColumns.OnBehavior))
+        foreach (var g in e.groups(OnBehavior))
         {
             var c = new AiTaskColumns(g);
-            var crew = new MoveBehaviorColumns(g);
+            var crew = new CrewColumns(g);
             bool front = g.has(AiTags.FRONT);
             foreach (var t in c)
             {
-                int i = t.index;
-                byte kind = c.kind[i];
-                if (kind == TaskKind.NONE) { crew.nav_speed[i] = 0f; continue; }
-                byte phase = c.phase[i];
+                var r = crew.row(t.index);
+                byte kind = t.kind;
+                if (kind == TaskKind.NONE) { r.nav_speed = 0f; continue; }
+                byte phase = t.phase;
                 // the wrench holds the machine where it stands: the driver brakes
                 // with the same chain a pilot's rearm uses
-                if (WorkGate.busy(world, t.eid)) { crew.nav_speed[i] = 0f; continue; }
+                if (WorkGate.busy(r.work)) { r.nav_speed = 0f; continue; }
                 bool moving = phase == TaskPhase.MOVE || phase == TaskPhase.RETURNING;
                 if (!moving)
                 {
-                    crew.nav_speed[i] = 0f;
-                    crew.state[i] = kind == TaskKind.CAPTURE_TOWN
+                    r.nav_speed = 0f;
+                    r.state = kind == TaskKind.CAPTURE_TOWN
                         ? (phase == TaskPhase.HOLDING ? AiState.HOLD : AiState.ASSAULT)
                         : AiState.ADVANCE;
                     continue;
                 }
-                publish(world, c, crew, t);
+                publish(world, t, r);
                 // ---- posture -------------------------------------------------
-                float speed = Defs.UNIT_DEFS[crew.etype[i]].speed;
-                crew.state[i] = AiState.ADVANCE;
+                float speed = Defs.UNIT_DEFS[r.etype].speed;
+                r.state = AiState.ADVANCE;
                 if (front && kind == TaskKind.ADVANCE_LEG)
                 {
                     // a target in sight: close the distance if it is far, else stand
                     // and work it.  The alarm owns the gun while a round is inbound
                     // and the machine keeps driving - it is not stopped by what it is
                     // shooting at.
-                    var r = crew.row(i);
-                    if (crew.cover[i] == 0 && r.has_belief)
+                    if (r.cover == 0 && r.has_belief)
                     {
                         bool seen = r.belief_age <= 0f;
                         var eye = r.eye;
                         var belief = r.belief_pos;
                         float d = MathUtil.dist2d(eye.x, eye.z, belief.x, belief.z);
-                        float ai_range = Defs.UNIT_DEFS[crew.etype[i]].ai_range;
+                        float ai_range = Defs.UNIT_DEFS[r.etype].ai_range;
                         if (seen)
                         {
-                            crew.state[i] = AiState.ENGAGE;
+                            r.state = AiState.ENGAGE;
                             if (d <= ai_range * 0.55f) speed = 0f;
                         }
                         else
                         {
-                            crew.state[i] = AiState.SUPPRESS;
+                            r.state = AiState.SUPPRESS;
                             speed = 0f;
                         }
                     }
                 }
-                crew.nav_speed[i] = speed;
+                r.nav_speed = speed;
             }
         }
     }
@@ -118,30 +97,28 @@ public static class AiMove
     /// starts or ends, so a route published for the last task is never mistaken for
     /// this one's.
     /// </summary>
-    private static void publish(World world, AiTaskColumns c, MoveBehaviorColumns crew,
-                                AiTaskRow t)
+    private static void publish(World world, AiTaskRow t, CrewRow r)
     {
-        int i = t.index;
-        if (c.pub_seq[i] == c.route_seq[i]) return;         // already handed over
-        c.pub_seq[i] = c.route_seq[i];
-        if (c.route_id[i] >= 0)
+        if (t.pub_seq == t.route_seq) return;               // already handed over
+        t.pub_seq = t.route_seq;
+        if (t.route_id >= 0)
         {
-            crew.nav_route[i] = c.route_id[i];
-            crew.path_i[i] = 0;
+            r.route = t.route_id;
+            r.path_i = 0;
             return;
         }
-        int lane = world.lane_route(crew.faction[i], crew.lane[i]);
-        if (c.kind[i] == TaskKind.ADVANCE_LEG && lane >= 0)
+        int lane = world.lane_route(r.faction, r.lane);
+        if (t.kind == TaskKind.ADVANCE_LEG && lane >= 0)
         {
-            crew.nav_route[i] = lane;
+            r.route = lane;
             // the semantic way point is this lane point; the driver's cursor starts
             // there and steps over anything it has already passed
-            crew.path_i[i] = c.progress[i];
+            r.path_i = t.progress;
             return;
         }
-        crew.nav_route[i] = -1;
-        crew.nav_x[i] = c.x[i];
-        crew.nav_z[i] = c.z[i];
-        crew.path_i[i] = 0;
+        r.route = -1;
+        r.nav_x = t.x;
+        r.nav_z = t.z;
+        r.path_i = 0;
     }
 }

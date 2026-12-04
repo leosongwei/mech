@@ -32,8 +32,8 @@ public static class AiDisperse
             var c = new MechColumns(g);
             foreach (var r in c)
             {
-                if (WorkGate.busy(c.work[r.index])) continue;
-                if (!_has_loiter(c, r.index, out int arm)) continue;
+                if (WorkGate.busy(r.work)) continue;
+                if (!_has_loiter(r, out int arm)) continue;
                 bool batch = false;
                 var row = r.index;
                 if (g.has("ai_task_kind"))
@@ -58,15 +58,14 @@ public static class AiDisperse
 
     /// <summary>Is there an arm that carries the loitering munition and still has the
     /// metal to launch it?</summary>
-    private static bool _has_loiter(MechColumns c, int i, out int arm)
+    private static bool _has_loiter(CrewRow r, out int arm)
     {
         for (arm = 0; arm < 2; arm++)
         {
-            int k = i * 2 + arm;
-            if (c.weapon[k] != Defs.WID_LOITER) continue;
-            if (c.mag[k] <= 0) continue;
-            if (c.arm_hp![k] <= 0f) continue;
-            if (c.cool[k] > 1e-4f) continue;
+            if (r.weapon_at(arm) != Defs.WID_LOITER) continue;
+            if (r.mag_at(arm) <= 0) continue;
+            if (r.arm_hp_at(arm) <= 0f) continue;
+            if (r.cool_at(arm) > 1e-4f) continue;
             return true;
         }
         return false;

@@ -29,29 +29,12 @@
 
 namespace Mech.Server.Systems.AI;
 
-public sealed class SenseColumns : CrewColumns
-{
-    // a target check needs the tag that says this crew fights, on top of a crew's own
-    private static readonly string[] sense_names = Components.Cat(names, AiTags.ENGAGE);
-    public static readonly string[] OnSense = sense_names;
-
-    /// <summary>The sighting wheel, where the machine has one: a man leaves no bearing
-    /// behind (`Components.ALARM_COMPS`).</summary>
-    public float[]? tgt;
-
-    public SenseColumns(Group g) : base(g) { }
-
-    public override string[] Names => sense_names;
-
-    protected override void bind(Group g)
-    {
-        base.bind(g);
-        tgt = g.has("tgt") ? g.f("tgt") : null;
-    }
-}
-
 public static class Sense
 {
+    /// <summary>Every crew that looks for a target: a crew's own columns plus the tag
+    /// that says it fights ground targets.</summary>
+    public static readonly string[] OnSense = Components.Cat(CrewColumns.names, AiTags.ENGAGE);
+
     /// <summary>s between two looks.  Jittered per crew so a battle does not
     /// acquire in lockstep on one tick.</summary>
     public const float ACQUIRE = 0.45f;
@@ -69,9 +52,9 @@ public static class Sense
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        foreach (var g in e.groups(SenseColumns.OnSense))
+        foreach (var g in e.groups(OnSense))
         {
-            var c = new SenseColumns(g);
+            var c = new CrewColumns(g);
             foreach (var r in c)
             {
                 var own = Defs.UNIT_DEFS[r.etype];
@@ -119,7 +102,7 @@ public static class Sense
                             r.believe(tpos, tvel, type);
                             r.source = seen;
                             c.measure_accel(r.index, tid, tvel, dt);
-                            _sight(c, r, tpos, type, own, seen);
+                            _sight(r, tpos, type, own, seen);
                         }
                         else
                         {
@@ -159,7 +142,7 @@ public static class Sense
                         r.believe(tpos, tvel, type);
                         r.source = source;
                         c.measure_accel(r.index, found, tvel, dt);
-                        _sight(c, r, tpos, type, own, source);
+                        _sight(r, tpos, type, own, source);
                     }
                 }
             }
@@ -171,16 +154,16 @@ public static class Sense
     /// runs out goes back to look there instead of sweeping blind (`Watch` branch 2,
     /// `Wheel.tgt`).  Datalink evidence is weaker than a direct sighting; a man has no
     /// wheel and leaves nothing.</summary>
-    private static void _sight(SenseColumns c, CrewRow r, Vec3 tpos, int type, UnitDef own,
+    private static void _sight(CrewRow r, Vec3 tpos, int type, UnitDef own,
                                VisibilitySource source)
     {
-        if (c.tgt is null) return;
+        if (r.sight_wheel is null) return;
         float dx = tpos.x - r.eye.x, dz = tpos.z - r.eye.z;
         float dy = tpos.y + Defs.UNIT_DEFS[type].height * Head.CENTRE_FRAC - r.eye.y;
         float ds = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
         float weight = Wheel.TGT_W * ThreatScore.of(type, ds, own.sight);
         if (source == VisibilitySource.Datalink) weight *= DATALINK_THREAT;
-        Wheel.mark(c.tgt, r.index, Wheel.slot_of(MathF.Atan2(dz, dx)), Wheel.TGT_LIFE, weight);
+        r.mark_sighting(MathF.Atan2(dz, dx), Wheel.TGT_LIFE, weight);
     }
 
     /// <summary>Does this crew know the hull in hand: inside its own reach and visible

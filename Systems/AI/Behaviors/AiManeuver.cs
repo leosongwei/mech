@@ -33,51 +33,33 @@
 
 namespace Mech.Server.Systems.AI;
 
-/// <summary>A mech's mission plus the work order's countdown: the weave stands down
-/// while the hull is at the wrench, and that is one number of the same row.</summary>
-public sealed class ManeuverColumns : AiTaskColumns
-{
-    public float[] work = null!;
-
-    /// <summary>Every mech with a mission, plus the countdown the gate reads.</summary>
-    public static readonly string[] OnManeuver =
-        Components.Cat(OnMech, "work_remaining_time");
-
-    public ManeuverColumns(Group g) : base(g) { }
-
-    public override string[] Names => OnManeuver;
-
-    protected override void bind(Group g)
-    {
-        base.bind(g);
-        work = g.f("work_remaining_time");
-    }
-}
-
 public static class AiManeuver
 {
     public const byte OFF = 0;
     public const byte ON = 1;
     public const byte GRACE = 2;      // switched off after a stall, counting down
 
+    /// <summary>Every mech with a mission, plus the crew the weave is run for.</summary>
+    public static readonly string[] OnManeuver =
+        Components.Cat(AiTaskColumns.OnMech, CrewColumns.names);
+
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        foreach (var g in e.groups(ManeuverColumns.OnManeuver))
+        foreach (var g in e.groups(OnManeuver))
         {
-            var c = new ManeuverColumns(g);
+            var c = new AiTaskColumns(g);
             var crew = new CrewColumns(g);
             foreach (var t in c)
             {
-                int i = t.index;
-                int eid = t.eid;
+                var r = crew.row(t.index);
                 // seeded once, per hull: the offset the machine's weave starts from
-                if (c.man_phase[i] == 0f) c.man_phase[i] = _seed(eid);
-                bool eligible = eligible_for(c, crew, i);
-                _watch(c, i, dt, eligible);
-                if (c.man_on[i] != ON) continue;
+                if (t.man_phase == 0f) t.man_phase = _seed(t.eid);
+                bool eligible = eligible_for(t, r);
+                _watch(t, dt, eligible);
+                if (t.man_on != ON) continue;
                 float rate = MathUtil.TAU / Defs.AI_MAN_PERIOD;
-                c.man_phase[i] = MathF.IEEERemainder(c.man_phase[i] + rate * dt, MathUtil.TAU);
+                t.man_phase = MathF.IEEERemainder(t.man_phase + rate * dt, MathUtil.TAU);
             }
         }
     }
@@ -85,64 +67,64 @@ public static class AiManeuver
     /// <summary>§5.5's conditions, in order of how often they change: the task is
     /// marching, the machine is not servicing, the target is a ground target at long
     /// range and in sight, and the hull is not in the middle of a turn.</summary>
-    private static bool eligible_for(ManeuverColumns c, CrewColumns crew, int i)
+    private static bool eligible_for(AiTaskRow t, CrewRow r)
     {
-        if (c.kind[i] == TaskKind.NONE) return false;
-        byte phase = c.phase[i];
+        if (t.kind == TaskKind.NONE) return false;
+        byte phase = t.phase;
         if (phase != TaskPhase.MOVE && phase != TaskPhase.RETURNING) return false;
-        if (WorkGate.busy(c.work[i])) return false;
+        if (WorkGate.busy(r.work)) return false;
         // a target it is working, seen now, far enough out to be worth weaving about
-        if (crew.belief[i * 8 + 7] <= 0.5f) return false;
-        if (crew.belief[i * 8 + 6] > 0f) return false;            // memory, not a sighting
-        if (crew.cover[i] != 0) return false;                     // the alarm owns this tick
-        var eye = crew.row(i).eye;
-        float d = MathUtil.dist2d(eye.x, eye.z, crew.belief[i * 8], crew.belief[i * 8 + 2]);
-        float ai_range = Defs.UNIT_DEFS[crew.etype[i]].ai_range;
+        if (!r.has_belief) return false;
+        if (r.belief_age > 0f) return false;                      // memory, not a sighting
+        if (r.cover != 0) return false;                           // the alarm owns this tick
+        var eye = r.eye;
+        var belief = r.belief_pos;
+        float d = MathUtil.dist2d(eye.x, eye.z, belief.x, belief.z);
+        float ai_range = Defs.UNIT_DEFS[r.etype].ai_range;
         if (d < Defs.AI_MAN_MIN_RANGE || d > ai_range) return false;
         // a hull that is not under way is not weaving
-        if (crew.nav_speed[i] < 1f) return false;
+        if (r.nav_speed < 1f) return false;
         return true;
     }
 
     /// <summary>Switch the weave on or off, and run the progress window that decides
     /// whether it is doing anything.</summary>
-    private static void _watch(ManeuverColumns c, int i, float dt, bool eligible)
+    private static void _watch(AiTaskRow t, float dt, bool eligible)
     {
-        int eid = c.ids[i];
-        if (c.man_on[i] == GRACE)
+        if (t.man_on == GRACE)
         {
-            c.man_win[i] -= dt;
-            if (c.man_win[i] <= 0f) c.man_on[i] = OFF;
+            t.man_win -= dt;
+            if (t.man_win <= 0f) t.man_on = OFF;
             return;
         }
-        if (!eligible) { c.man_on[i] = OFF; c.man_win[i] = 0f; c.man_best[i] = 0f; return; }
-        if (c.man_on[i] == OFF)
+        if (!eligible) { t.man_on = OFF; t.man_win = 0f; t.man_best = 0f; return; }
+        if (t.man_on == OFF)
         {
-            c.man_on[i] = ON;
-            c.man_win[i] = 0f;
-            c.man_best[i] = float.MaxValue;
+            t.man_on = ON;
+            t.man_win = 0f;
+            t.man_best = float.MaxValue;
         }
         // the window measures progress *along* the route: the distance to the point
         // the driver is aiming at, which a lateral swing leaves alone and a stall does
         // not
-        float goal = _dist_to_aim(c, i);
-        c.man_win[i] += dt;
-        if (goal < c.man_best[i]) c.man_best[i] = goal;
-        if (c.man_win[i] < Defs.AI_MAN_WINDOW) return;
-        bool progressed = c.man_best[i] <= goal - Defs.AI_MAN_PROGRESS
-                          || c.man_best[i] == float.MaxValue;
-        c.man_win[i] = 0f;
-        c.man_best[i] = goal;
+        float goal = _dist_to_aim(t);
+        t.man_win += dt;
+        if (goal < t.man_best) t.man_best = goal;
+        if (t.man_win < Defs.AI_MAN_WINDOW) return;
+        bool progressed = t.man_best <= goal - Defs.AI_MAN_PROGRESS
+                          || t.man_best == float.MaxValue;
+        t.man_win = 0f;
+        t.man_best = goal;
         if (progressed) return;
         // the weave is not working here: off, and let the nav layer look at the stall
-        c.man_on[i] = GRACE;
-        c.man_win[i] = Defs.AI_MAN_GRACE;
+        t.man_on = GRACE;
+        t.man_win = Defs.AI_MAN_GRACE;
     }
 
     /// <summary>How far the hull still has to go: to the point the task is working,
     /// which is what a weave leaves alone and a stall does not.</summary>
-    private static float _dist_to_aim(ManeuverColumns c, int i) =>
-        MathUtil.dist2d(c.pos[i * 3], c.pos[i * 3 + 2], c.x[i], c.z[i]);
+    private static float _dist_to_aim(AiTaskRow t) =>
+        MathUtil.dist2d(t.pos.x, t.pos.z, t.x, t.z);
 
     private static float _seed(int eid) =>
         (eid * 0.61803399f % 1f) * MathUtil.TAU;

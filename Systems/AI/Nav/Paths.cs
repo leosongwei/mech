@@ -24,10 +24,11 @@ public sealed class NavColumns : CrewColumns
 {
     public float[] cmd = null!;
     public float[] leg_yaw = null!;
-    public int[] path_i = null!;
+    /// <summary>The driver's own route cursor (`path_i`), which a detour restarts.</summary>
+    public int[] cursor = null!;
 
     internal static readonly new string[] names =
-        Components.Cat(CrewColumns.names, "vel_cmd", "leg_yaw", "path_i");
+        Components.Cat(CrewColumns.names, "vel_cmd", "leg_yaw");
 
     public static readonly new string[] OnCrew = Components.Cat(names, AiTags.CREW);
 
@@ -35,7 +36,7 @@ public sealed class NavColumns : CrewColumns
     {
         cmd = g.f("vel_cmd");
         leg_yaw = g.f("leg_yaw");
-        path_i = g.i("path_i");
+        cursor = g.i("path_i");
     }
 
     public override string[] Names => names;
@@ -265,7 +266,7 @@ public static class Paths
     {
         var route = Nav.get(world, c.nav_route[i]);
         if (route is null) return (c.nav_x[i], c.nav_z[i]);
-        var (ax, az) = Nav.at(route, c.path_i[i]);
+        var (ax, az) = Nav.at(route, c.cursor[i]);
         float dx = ax - px, dz = az - pz;
         return MathF.Sqrt(dx * dx + dz * dz) < 1e-3f ? (c.nav_x[i], c.nav_z[i]) : (ax, az);
     }

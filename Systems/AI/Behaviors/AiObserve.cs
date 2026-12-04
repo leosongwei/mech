@@ -14,27 +14,6 @@
 
 namespace Mech.Server.Systems.AI;
 
-/// <summary>A mech's mission plus the wheel it offers its interest to: `tgt` is the
-/// alarm wheel's slot table (`Systems/AI/Support/Wheel.cs`), and only a mech carries
-/// one, so the schema is the query.</summary>
-public sealed class ObserveColumns : AiTaskColumns
-{
-    public float[] tgt = null!;
-
-    /// <summary>Every mech with a mission and a wheel behind its head.</summary>
-    public static readonly string[] OnObserve = Components.Cat(OnMech, "tgt");
-
-    public ObserveColumns(Group g) : base(g) { }
-
-    public override string[] Names => OnObserve;
-
-    protected override void bind(Group g)
-    {
-        base.bind(g);
-        tgt = g.f("tgt");
-    }
-}
-
 public static class AiObserve
 {
     /// <summary>s a task's interest lasts once it stops being renewed: the wheel ages
@@ -42,20 +21,25 @@ public static class AiObserve
     /// any other.</summary>
     public const float INTEREST_LIFE = 2.0f;
 
+    /// <summary>Every mech with a mission whose crew carries a wheel behind its head:
+    /// a man has none, so the query is the platform (`Components.ALARM_COMPS`).</summary>
+    public static readonly string[] OnObserve = Components.Cat(
+        Components.Cat(AiTaskColumns.OnMech, CrewColumns.names), "tgt");
+
     public static void run(World world, float dt)
     {
         var e = world.ecs;
-        foreach (var g in e.groups(ObserveColumns.OnObserve))
+        foreach (var g in e.groups(OnObserve))
         {
-            var c = new ObserveColumns(g);
+            var c = new AiTaskColumns(g);
+            var crew = new CrewColumns(g);
             foreach (var t in c)
             {
-                int i = t.index;
-                if (!wants_look(c.phase[i], c.kind[i])) continue;
-                float dx = c.x[i] - c.pos[i * 3], dz = c.z[i] - c.pos[i * 3 + 2];
+                if (!wants_look(t.phase, t.kind)) continue;
+                float dx = t.x - t.pos.x, dz = t.z - t.pos.z;
                 if (dx * dx + dz * dz < 1f) continue;
-                int slot = Wheel.slot_of(MathF.Atan2(dz, dx));
-                Wheel.mark(c.tgt, i, slot, INTEREST_LIFE, Wheel.TGT_W);
+                crew.row(t.index).mark_sighting(MathF.Atan2(dz, dx), INTEREST_LIFE,
+                                                Wheel.TGT_W);
             }
         }
     }

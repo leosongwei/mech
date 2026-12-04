@@ -14,25 +14,17 @@
 
 namespace Mech.Server.Systems.AI;
 
+/// <summary>A mech's crew: the crew schema narrowed to the platform with two arms on
+/// it (`arm_hp`, `mech_ai`).  The query is the whole difference - everything the pass
+/// reads is on the crew's own row.</summary>
 public sealed class MechColumns : CrewColumns
 {
-    /// <summary>The work order's countdown (`Systems/Rearm.cs`, `Systems/AI/Supply/`):
-    /// >0 is a hull standing at the wrench.</summary>
-    public float[] work = null!, cool = null!;
-
-    private static readonly string[] mech_names =
-        Components.Cat(names, "arm_hp", "work_remaining_time", "cool");
+    private static readonly string[] mech_names = Components.Cat(names, "arm_hp");
     public static readonly string[] OnMech = Components.Cat(mech_names, AiTags.MECH);
 
     public MechColumns(Group g) : base(g) { }
 
     public override string[] Names => mech_names;
-
-    protected override void bind(Group g)
-    {
-        base.bind(g);
-        work = g.f("work_remaining_time"); cool = g.f("cool");
-    }
 }
 
 public static class AiFire
@@ -46,7 +38,7 @@ public static class AiFire
             {
                 // one writer for this platform's trigger, whichever job it is - and
                 // none at all at the wrench
-                if (WorkGate.busy(c.work[r.index])) { r.trigger = 0; continue; }
+                if (WorkGate.busy(r.work)) { r.trigger = 0; continue; }
                 if (r.cover != 0) { intercept(world, c, r); continue; }
                 // nothing in hand and nothing remembered: nothing to shoot at
                 if (!r.has_belief) { r.trigger = 0; continue; }

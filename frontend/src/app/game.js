@@ -14,6 +14,7 @@ import { Input } from '../input/index.js';
 import { Net } from '../net/index.js';
 import { Particles } from '../fx/particles.js';
 import { Renderer } from '../render/index.js';
+import { newShowcase, showcase } from '../scene/showcase.js';
 import { KILL_LIFE_S, MONEY_POP_S, MSG_LIFE_S } from '../core/config.js';
 import { boot, start } from './boot.js';
 import { frame } from './frame.js';
@@ -69,6 +70,7 @@ export class Game {
     this.winner = -1;
     this.deathSpot = null;          // where the pilot's hull was last seen alive
     this.freecam = null;            // the console's free camera (`freeCam`), null = cockpit
+    this.showcase = newShowcase();  // models the console puts on show (`show`)
     this.zoom = 1;                  // smoothed, drives the field of view
     this.zoomIdx = 0;               // optics step selected with the wheel
     this.zeroRange = 1000;          // sight setting in metres (CTRL+wheel)
@@ -144,6 +146,24 @@ export class Game {
     }
     this.freecam = typeof spec === 'number' ? { id: spec } : { ...spec };
     return this.freecam;
+  }
+
+  // The console's model gallery: a round or a hull placed in the air where and
+  // facing where the caller says, drawn every frame by the same emitters the
+  // snapshot goes through - the way to read a model (and to compare two of them)
+  // without waiting for one to fly past the eye.
+  //
+  //   g.show({ round: 'loiter' })                            // a loitering munition
+  //   g.show({ round: 'saclos', yaw: 0, x, y, z })           // any round, by weapon key
+  //   g.show({ hull: 'mech', weapon: ['ac30', 'loiter'] })   // a hull, by unit key
+  //   g.show()                                               // what is on show
+  //   g.show(null)                                           // take it all away
+  //
+  // `x` / `y` / `z` are world metres and `yaw` / `pitch` radians; a piece asked
+  // for without a position lands in a row in front of the pilot's own hull, one
+  // slot further right per piece already on show (`scene/showcase.js`).
+  show(spec) {
+    return showcase(this, spec);
   }
 
   // The pilot's own hull, straight off the snapshot (the id is the meta's).

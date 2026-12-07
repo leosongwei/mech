@@ -65,7 +65,13 @@ public static class Netcode
     public const int ROW_BASE = 32;
     public const int ROW_STRUCT = 27;
     public const int ROW_SOFT = 22;
-    public const int PROJ_STRIDE = 32;
+    // a round: id, kind, wid, faction, the shared bit, position, velocity, and the
+    // one byte a rolling round needs - its bank, quantised to 128 steps of 1.4 deg
+    public const int PROJ_STRIDE = 33;
+    /// <summary>Steps a round's bank arrives in: a signed byte of 1.4 deg covers the
+    /// full turn, which is finer than a 1.5 m airframe seen from the cockpit can show
+    /// and 4 B cheaper per row than the quaternion it is read off.</summary>
+    public const float BANK_STEPS = 128f / MathF.PI;
     public const int SMOKE_STRIDE = 33;
     public const int CONTACT_STRIDE = 6;       // minimap point: x, z, faction, etype
     /// <summary>`etype`'s top bit on a minimap point: the side is remembering where this
@@ -805,6 +811,9 @@ public static class Netcode
             _wf(s, off + 20, _f(a, r, "vel", 0));
             _wf(s, off + 24, _f(a, r, "vel", 1));
             _wf(s, off + 28, _f(a, r, "vel", 2));
+            // the loitering munition is the one round whose wing leans - everything
+            // else flies with its wings where the demand puts them and is drawn so
+            s[off + 32] = kind == Defs.PROJ_DRONE ? _bank_byte(a, r) : (byte)0;
             off += PROJ_STRIDE;
         }
 
@@ -836,6 +845,16 @@ public static class Netcode
     /// <summary>`round(x, n)` - banker's rounding, which is what Python's
     /// `round` does for a float, so a value that lands on a .5 down the last
     /// digit rounds the same way on both servers.</summary>
+    /// <summary>One round's bank in a signed byte, from its attitude and the direction
+    /// it is flying (`Systems/Flights/Roll.cs`).</summary>
+    private static byte _bank_byte(Archetype a, int r)
+    {
+        var vhat = new Vec3(_f(a, r, "vel", 0), _f(a, r, "vel", 1), _f(a, r, "vel", 2)).unit;
+        int steps = (int)MathF.Round(Flights.bank_of(Quat.at(a.f("att"), r), vhat)
+                                     * BANK_STEPS);
+        return (byte)(sbyte)Math.Clamp(steps, -127, 127);
+    }
+
     private static float _r(float v, int digits) => MathF.Round(v, digits);
     private static int _iround(float v) => (int)MathF.Round(v);
     private static float _num(object? v) => v switch

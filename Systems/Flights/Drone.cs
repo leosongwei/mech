@@ -1,27 +1,28 @@
 using Microsoft.Extensions.Logging;
 
-// The loitering munition: one round that searches for its own target, and the
-// governed motor that keeps it in the air while it does.
+// The loitering munition: one round that searches for its own target, the governed
+// motor that keeps it in the air while it does, and the only aileron on the field.
 //
-// Two stages, because they answer two questions that do not touch.  `Loiter` is the
-// guidance: what this round wants to fly at, and where it looks.  `Thrust.Commanded`
-// is the motor: how far open it is.  Everything else in the flight block is the
-// airframe the other three winged rounds already fly - airflow, angle of attack,
-// lift, drag, gravity and the one integration - and none of it changes for this
-// kind: what a munition is, is the columns it owns (`orbit`, `orbit_act`) and the tag
-// it carries (`drone`).
+// Three stages, because they answer three questions that do not touch.  `Loiter` is
+// the guidance: where this round wants its lift to point, and where it looks.
+// `Thrust.Commanded` is the motor: how far open it is.  `Roll` (its own file,
+// `Systems/Flights/Roll.cs`) is the aileron: what the wing is actually doing about
+// what it was asked.  Everything else in the flight block is the airframe the other
+// three winged rounds already fly - airflow, angle of attack, lift, drag, gravity and
+// the one integration - and none of it changes for this kind: what a munition is, is
+// the columns it owns (`orbit`, `orbit_act`, `att`) and the tag it carries (`drone`).
 //
-// The law has no phase variable.  Four behaviours are read off the state every tick:
+// The law has no phase variable.  Three behaviours are read off the state every tick:
 //
 //   * no lock      the search.  The optical axis is `DRONE_LOOK_DOWN` below the
 //                  horizon and swings `DRONE_SCAN` either side of the *current*
 //                  heading on a triangle wave of the round's own age, so the ground
-//                  it sweeps keeps up with the ground it has covered
-//                  (`docs/plans/drone.md` §3.3) and the phase is one number.
-//   * no lock      fly to the point it circles - `orbit_act`, the point it was told
-//                  pushed aside by its neighbours (`Systems/Spacing.cs`) - or round it
-//                  once inside `DRONE_ORBIT_R`: the distance to that point is the whole
-//                  criterion, not a stored mode.
+//                  it sweeps keeps up with the ground it has covered, and the phase
+//                  is one number.
+//   * no lock      the circle it holds - `orbit_act`, the point it was told pushed
+//                  aside by its neighbours (`Systems/Spacing.cs`) - flown as a tangent
+//                  minus the radius error: one law from the far approach to the ring,
+//                  never switching on the radius.
 //   * lock, far    pure pursuit of the point the seeker believes in, holding the
 //                  height band.
 //   * lock, close  true proportional navigation inside `pn_r`, three-quarters of a
@@ -29,7 +30,9 @@ using Microsoft.Extensions.Logging;
 //                  dive is the whole point of being here.
 //
 // What every one of those writes is the same pair the airframe reads: `a_dir` and
-// `a_want`, a lift the wing is asked for.  Where the round is, how fast it is going
+// `a_want`, a lift the wing is asked for - already read in the plane the wing can
+// pull in, because a wing's lift is square to the airflow and this one has to roll
+// before it can point it anywhere (`_wing`).  Where the round is, how fast it is going
 // and how high it is are all consequences of that, three stages later.
 
 namespace Mech.Server.Systems;
@@ -144,7 +147,17 @@ public static partial class Flights
                             float turn_r = speed * speed / MathF.Max(lift_max, 1e-3f);
                             float bearing = _bearing_error(p0, vhat, spot.Value);
                             float agl = MathF.Max(p0.y - spot.Value.y, 0f);
-                            window = MathF.Max(window, turn_r * bearing + agl * DIVE_LEAD);
+                            // the ground the dive needs is `DIVE_LEAD` per metre of height -
+                            // plus the ground the hull takes while the round descends it, and
+                            // that is the closing rate over this round's own ground speed.  A
+                            // hull driving at the round halves the time left, so the dive has
+                            // to open twice as far out: opened at the stationary hull's
+                            // distance, the round cannot come down in the time it has (free
+                            // fall is 6.4 s for 200 m; the line leaves 5.7) and it passes
+                            // twenty metres over the deck with the dive lit the whole way
+                            var (own, closing) = _closing(p0, vel, spot.Value, c.tvel_at(r.index));
+                            float lead = agl * DIVE_LEAD * MathF.Max(closing / MathF.Max(own, 1f), 1f);
+                            window = MathF.Max(window, turn_r * bearing + lead);
                         }
                         bool dive = spot is not null && _plan(p0, spot.Value) <= window;
                         if (dive)
@@ -158,7 +171,8 @@ public static partial class Flights
                             want = _pn_accel(p0, vel, spot!.Value, c.tvel_at(r.index),
                                              wd.pn_n)
                                    + new Vec3(0f, Flight.GRAVITY
-                                                  - _descent(p0, vhat, speed, spot.Value),
+                                                  - _descent(p0, vel, spot.Value,
+                                                             c.tvel_at(r.index)),
                                               0f);
                         }
                         else
@@ -166,45 +180,88 @@ public static partial class Flights
                             want = _cruise(world, p0, vel, spot, c.act_at(r.index), wd);
                         }
 
-                        // The wing answers a lift square to the flight path, capped by
-                        // what the airframe can make at this speed.  What the cap is
-                        // *spent* on depends on what the round is doing.  Cruising, the
-                        // height channel is paid first and the turn gets the rest: a
-                        // bank that eats the lift it needs to stay up spirals into the
-                        // ground.  Diving, the whole demand is one turn onto the
-                        // intercept - there is no height left to protect - so the cap
-                        // scales the demand about its own size and the lateral pull it
-                        // needs survives.  Giving the descent priority in the dive too
-                        // was the whole of "it cannot hit a hull that is moving".
-                        want = want - vhat * want.dot(vhat);
-                        if (want.len > lift_max && !dive)
-                        {
-                            float budget = MathF.Sqrt(MathF.Max(0f, lift_max * lift_max
-                                                                - want.y * want.y));
-                            var flat = new Vec3(want.x, 0f, want.z);
-                            float f = flat.len;
-                            if (f > 1e-6f) flat = flat / f * MathF.Min(f, budget);
-                            want = new Vec3(flat.x, want.y, flat.z);
-                        }
-                        float mag = MathF.Min(want.len, lift_max);
-                        set3(c.adir, r.index, mag > 1e-6f ? want / want.len : Vec3.zero);
+                        // What the wing is asked for.  A wing's lift is square to the
+                        // airflow, so a demand is read in the plane the wing can pull in:
+                        // its own normal, which the ailerons roll to, and the coefficient
+                        // the tail's elevator pulls with.  The two are commanded apart -
+                        // the front surfaces roll, the rear surface pitches - so one
+                        // `a_want` still says how hard to pull however the bank is coming
+                        // round; what the roll stage changes is only the direction
+                        // (`Systems/Flights/Roll.cs`).
+                        var (wing, mag) = _wing(want, vhat, lift_max, dive);
+                        set3(c.adir, r.index, wing);
                         c.awant[r.index] = mag;
-                        // Every guidance law has a shape it does not like, and this one
-                        // is a round that pulls up when it has no business climbing: a
-                        // demand that is both large and upward gets a line in the log,
-                        // because from the ground it looks the same as a bug and there
-                        // is no other place to see which branch asked for it
-                        if (log.IsEnabled(LogLevel.Debug) && want.y > 0.5f * want.len
-                            && mag > 12f)
-                            log.LogDebug("munition {pid} pulling up: {climb:0.0} m/s2 "
-                                         + "of {mag:0.0} at {agl:0} m AGL, {speed:0.0} m/s, "
-                                         + "{branch}, {age:0.0} s in the air",
-                                         r.eid, want.y, mag,
-                                         p0.y - world.terrain.height_at(p0.x, p0.z), speed,
-                                         dive ? "dive" : spot is null ? "search"
-                                                                      : "cruise", age);
                     }
                 }
+            }
+
+            /// <summary>The wing's share of the demand: a direction square to the flight
+            /// path, and a magnitude the airframe can make at this speed.
+            ///
+            /// A wing's lift is square to the airflow, so what it can answer is the
+            /// demand's own projection onto that plane - the rest of the demand is along
+            /// the path, where the motor and the drag are the forces that matter.  That
+            /// projection is read in the two directions the plane holds: `<c>n_up</c>`,
+            /// the most vertical direction in it, and `<c>side</c>`, square to the path
+            /// and to it.  The angle between them is the bank, and the bank is the one
+            /// number this stage has to get right, because every metre a second of turn
+            /// is bought with lift that is no longer pointing up.
+            ///
+            /// So the height channel is paid first and the turn is capped, twice over:
+            ///
+            ///   * by the pull the wing has left once the height is paid -
+            ///     `sqrt(lift_max^2 - up^2)`.  A round slow enough that the wing only
+            ///     just holds it up has no lateral pull at all, and flies straight with
+            ///     its wing square to the path until the motor gives it its speed back.
+            ///     Asking such a round to turn instead rolls the whole wing flat, which
+            ///     buys no turn either (the wing is short of the weight, not of lift)
+            ///     and loses the height it had;
+            ///   * by the steepest bank the motor can hold, `DRONE_BANK_MAX`.  Past it
+            ///     the induced drag of the turn outruns the thrust and the round bleeds
+            ///     the speed that made the turn possible - the same collapse from the
+            ///     other end, which is why the cap is stated in bank rather than in
+            ///     m/s^2: a demand that is the same number at every speed is a steeper
+            ///     bank at a slow one.
+            ///
+            /// Between those two, the law is as gentle as the airframe: the demand may
+            /// be as large as it likes - a heading error of half a turn asks for thirty
+            /// times what the wing can pull - and what comes back is one sustainable bank
+            /// and no more.
+            ///
+            /// The terminal dive is read by the same rule with a wider cap
+            /// (`DRONE_BANK_DIVE`), because its vertical part is the lift the dive line
+            /// needs rather than the weight, and the line itself is PN's lateral command.
+            /// Uncapped there, that was the one place the wing went flat: `c` falls to
+            /// nothing as the profile is met, the lateral demand is left on its own, the
+            /// bank runs to ninety degrees and the round stops flying the line it was
+            /// aiming down - a dive that became a fall.
+            ///
+            /// The two halves of this come apart in the airframe: the direction is the
+            /// ailerons' business (`Systems/Flights/Roll.cs`), the magnitude is the tail's
+            /// elevator and is spent the tick it is asked for.</summary>
+            private static (Vec3 wing, float mag) _wing(Vec3 want, Vec3 vhat,
+                                                        float lift_max, bool dive)
+            {
+                // the two directions the wing can pull in, and the demand between them
+                var up_in = new Vec3(0f, 1f, 0f) - vhat * vhat.y;
+                float up_frac = up_in.len;              // the path's horizontal share
+                var n_up = up_frac > 1e-3f ? up_in / up_frac : new Vec3(1f, 0f, 0f);
+                var side = vhat.cross(n_up);            // unit, and square to both
+                var w = want - vhat * want.dot(vhat);
+                // A round comes down by unloading its wing, never by pushing it over: the
+                // vertical demand is read as "at least nothing", so a profile that wants
+                // to sink takes the lift away and lets gravity fly the descent, and the
+                // wing is never asked to point below the horizon
+                float c = MathF.Max(w.dot(n_up), 0f);
+                // the bank: what the wing has left after the height is paid, and the
+                // steepest the motor can hold - the smaller of the two
+                float spare = MathF.Sqrt(MathF.Max(lift_max * lift_max - c * c, 0f));
+                float cap = MathF.Min(spare, c * MathF.Tan(dive ? Defs.DRONE_BANK_DIVE
+                                                                : Defs.DRONE_BANK_MAX));
+                float lat = MathUtil.clamp(w.dot(side), -cap, cap);
+                float t = MathF.Sqrt(c * c + lat * lat);
+                if (t < 1e-6f) return (Vec3.zero, 0f);
+                return ((n_up * c + side * lat) / t, MathF.Min(t, lift_max));
             }
 
             /// <summary>The plan-view heading this round is flying at.</summary>
@@ -239,14 +296,41 @@ public static partial class Flights
             /// nothing to close.  The rate the profile needs is `height / time-to-go`, and
             /// this is a first-order match on it, which is what keeps it from running away:
             /// a round that is sinking too fast asks for less, and one that has arrived
-            /// asks for all the wing has.</summary>
-            private static float _descent(Vec3 p0, Vec3 vhat, float speed, Vec3 aim)
+            /// asks for all the wing has.
+            ///
+            /// **The time to go is the *line's*, not this round's.**  The ground distance
+            /// closes at the round's own ground speed *less* the hull's component along the
+            /// line, which is the same closing rate proportional navigation sizes itself by.
+            /// Read as the round's own speed, a hull driving at it halves the time left and
+            /// therefore doubles the sink rate the profile needs: the round dives at half
+            /// the angle, arrives two hundred metres up and passes over.  That was the whole
+            /// of "the dive misses a hull that is coming at us" - 35 m short, all of it
+            /// vertical.</summary>
+            private static float _descent(Vec3 p0, Vec3 vel, Vec3 aim, Vec3 aim_vel)
             {
+                var (own, closing) = _closing(p0, vel, aim, aim_vel);
                 float plan = _plan(p0, aim);
                 if (plan < 1e-3f) return 0f;
-                float horiz = MathF.Max(speed * MathF.Max(vhat.horiz, 1e-3f), 1f);
-                float sink = MathF.Max(p0.y - aim.y, 0f) / MathF.Max(plan / horiz, 1e-3f);
-                return Math.Clamp(K_DIVE * (sink + vhat.y * speed), -CLIMB_MAX, CLIMB_MAX);
+                float togo = plan / MathF.Max(closing, 1f);
+                float sink = MathF.Max(p0.y - aim.y, 0f) / MathF.Max(togo, 1e-3f);
+                return Math.Clamp(K_DIVE * (sink + vel.y), -CLIMB_MAX, CLIMB_MAX);
+            }
+
+            /// <summary>The plan-view rate this round covers ground toward `aim`, and the
+            /// rate the *gap* shrinks - the same closing rate proportional navigation sizes
+            /// itself by.  A hull driving at the round makes the second larger than the
+            /// first; one running away makes it smaller, and a floor keeps the dive from
+            /// waiting forever on a hull that is outrunning it.</summary>
+            private static (float own, float closing) _closing(Vec3 p0, Vec3 vel, Vec3 aim,
+                                                               Vec3 aim_vel)
+            {
+                var flat = new Vec3(aim.x - p0.x, 0f, aim.z - p0.z);
+                float plan = flat.len;
+                if (plan < 1e-3f) return (0f, 1f);
+                var line = flat / plan;
+                float own = vel.x * line.x + vel.z * line.z;
+                float closing = (vel.x - aim_vel.x) * line.x + (vel.z - aim_vel.z) * line.z;
+                return (own, closing);
             }
 
             /// <summary>The heading channel: the horizontal lift that closes this
@@ -262,7 +346,7 @@ public static partial class Flights
                 var want = flat / d;
                 // The error is measured on the *ground track*, not on the flight path:
                 // this is a horizontal manoeuvre, and a round that has just left the
-                // tube at 42 degrees is already pointed where it is going.  Measured
+                // tube at 30 degrees is already pointed where it is going.  Measured
                 // three-dimensionally, that climb angle reads as forty degrees of
                 // heading error, the turn spends the whole wing on a correction nobody
                 // asked for, and the projection onto the flight path takes it out of the
@@ -275,23 +359,22 @@ public static partial class Flights
                 return _lift_dir(vhat, want) * (K_TURN * speed * beta);
             }
 
-            /// <summary>Not diving: track the hull on the map (or round the circle it is
-            /// already on) and hold the height band.
+            /// <summary>Not diving: track the hull on the map (or hold the ring it circles)
+            /// and hold the height band.
             ///
             /// The turn is the top attack's own heading channel - the lift direction
             /// that closes the error, sized by `K_TURN · v · beta` - and the height is
             /// `K_AGL` times the error against the ground 300 m ahead, which is what
-            /// filters the 16 m facets and gives the climb time to happen
-            /// (`docs/plans/drone.md` §3.5).  The two are added as vectors and the
-            /// result is one demand: a banking round that is also climbing is exactly
-            /// the vector sum of the two, and `lift_max` is what limits it.</summary>
+            /// filters the 16 m facets and gives the climb time to happen.  The two are
+            /// added as vectors and then read in the wing's own plane by `_wing`: what
+            /// comes back is a direction the ailerons roll to and a pull the tail's
+            /// elevator spends.</summary>
             private static Vec3 _cruise(World world, Vec3 p0, Vec3 vel, Vec3? spot,
                                         Vec3 orbit, WeaponDef wd)
             {
                 float speed = vel.len;
                 var vhat = speed > 1e-3f ? vel / speed : new Vec3(1f, 0f, 0f);
                 var a = Vec3.zero;
-                bool circle = spot is null && _plan(p0, orbit) <= Defs.DRONE_ORBIT_R;
                 if (spot is not null)
                 {
                     // A hull it has taken, still far out: turn the ground track onto its
@@ -306,32 +389,26 @@ public static partial class Flights
                     var flat = new Vec3(spot.Value.x - p0.x, 0f, spot.Value.z - p0.z);
                     a = _turn(vhat, speed, flat);
                 }
-                else if (circle)
+                else
                 {
-                    // A circle is followed as a tangent plus a radial correction: the
-                    // track turns to run round the point, and the error on the radius
-                    // bends it back onto the ring.  Aiming at the centre instead would
-                    // be right only for a round already on the exact radius - one that
-                    // drifted inside would be steered further in, through the middle
-                    // and out the other side.
+                    // The point it circles: the tangent, bent by how far it is from the
+                    // ring - outward inside it, inward outside, and at the point itself
+                    // aimed at outright.  One law, because a law that switched between
+                    // "fly to the point" and "run round it" switched on the radius, and a
+                    // wing that has to roll cannot answer a demand that jumps.  Aiming at
+                    // the centre on the ring would be right only for a round already on
+                    // the exact radius: one that drifted inside would be steered further
+                    // in, through the middle and out the other side, which is what the
+                    // radial term is for.
                     var to_c = new Vec3(p0.x - orbit.x, 0f, p0.z - orbit.z);
                     float d = to_c.len;
                     if (d > 1e-3f)
                     {
                         var rhat = to_c / d;                        // centre -> round
                         var turn = new Vec3(-rhat.z, 0f, rhat.x);   // a quarter turn on
-                        // outside the ring: pull in; inside: pull out; on it: no radial
-                        // term at all, and the track is the circle's own tangent
-                        float off = MathUtil.clamp((d - Defs.DRONE_ORBIT_R)
-                                                   / Defs.DRONE_ORBIT_R, -1f, 1f);
+                        float off = (d - Defs.DRONE_ORBIT_R) / Defs.DRONE_ORBIT_R;
                         a = _turn(vhat, speed, turn - rhat * off);
                     }
-                }
-                else
-                {
-                    // at the point it was told to circle, level: a stationary point is
-                    // a straight line, and pursuit of one costs nothing
-                    a = _turn(vhat, speed, orbit - p0);
                 }
                 // the height channel: the ground it is about to fly over, plus the band
                 var hdir = new Vec3(vhat.x, 0f, vhat.z);

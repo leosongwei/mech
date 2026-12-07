@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { Client } from '../../../frontend/src/net/client.js';
 import { CLASSES, PROJ_TARGET_LINK, ROWS, TARGET_LINK } from '../../../frontend/src/net/rows.js';
 import { View } from '../../../frontend/src/net/view.js';
-import { CLOCK, HEADER, PROJ_STRIDE } from '../../../frontend/src/net/wire.js';
+import { BANK_STEPS, CLOCK, HEADER, PROJ_STRIDE } from '../../../frontend/src/net/wire.js';
 
 const SIZE = { u8: 1, u16: 2, u32: 4, f32: 4 };
 
@@ -61,6 +61,7 @@ function snapshot({ mech = [], apc = [], projectiles = [] } = {}) {
     dv.setFloat32(off + 20, p.vx ?? 0, true);
     dv.setFloat32(off + 24, p.vy ?? 0, true);
     dv.setFloat32(off + 28, p.vz ?? 0, true);
+    dv.setInt8(off + 32, p.roll ?? 0);
     off += PROJ_STRIDE;
   }
   assert.equal(off, buf.byteLength);
@@ -69,7 +70,7 @@ function snapshot({ mech = [], apc = [], projectiles = [] } = {}) {
 
 test('row widths stay fixed and entity link follows the init capability', () => {
   assert.deepEqual(ROWS, [80, 52, 32, 27, 22]);
-  assert.equal(PROJ_STRIDE, 32);
+  assert.equal(PROJ_STRIDE, 33);
   const view = new View();
   const frame = snapshot({
     mech: [{ id: 10, flags: TARGET_LINK }],
@@ -86,6 +87,23 @@ test('row widths stay fixed and entity link follows the init capability', () => 
 
   view.absorb(snapshot({ mech: [{ id: 10, flags: 0 }] }));
   assert.equal(view.entities.get(10).link, false, 'a cleared bit must not inherit an old link');
+});
+
+test('a round\'s bank arrives as a signed byte of 1.4 degrees', () => {
+  const frame = snapshot({
+    projectiles: [
+      { id: 30, kind: 4, roll: 51 },      // a wing 64 deg over
+      { id: 31, kind: 4, roll: -32 },     // and one 45 deg the other way
+      { id: 32, kind: 1, roll: 0 },       // a rocket has no aileron to lean with
+    ],
+  });
+  const view = new View();
+  view.absorb(frame);
+  const [hot, cold, rocket] = view.projectiles;
+  assert.equal(hot.roll, 51 * BANK_STEPS);
+  assert.equal(cold.roll, -32 * BANK_STEPS);
+  assert.ok(Math.abs(hot.roll - 72 * Math.PI / 180) < 0.02, `bank ${hot.roll}`);
+  assert.equal(rocket.roll, 0);
 });
 
 test('projectile +7 bit0 decodes without touching position or velocity', () => {

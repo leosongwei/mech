@@ -400,6 +400,12 @@ public static class Components
         // flies at is the terrain's, not a stored one.
         ecs.register("orbit", Kind.F, 3, 0.0);
         ecs.register("orbit_act", Kind.F, 3, 0.0);
+        // The body's attitude, as a unit quaternion (`Quat`).  A round with two
+        // surfaces and no rudder cannot side-slip onto a course: the ailerons roll the
+        // wing's normal onto the lift it was asked for and the pull follows, so where
+        // the wing's top points is a state of its own and not a consequence of what the
+        // guidance asked for this tick (`Systems/Flights/Roll.cs`).
+        ecs.register("att", Kind.F, 4, 0.0);
 
         // ---- airframe ---------------------------------------------------
         // The state one tick of a winged round's flight is made of: an acceleration
@@ -576,10 +582,12 @@ public static class Components
     };
 
     /// <summary>What a loitering round owns beyond its airframe: the point it was told to
-    /// circle and the point it circles (`Systems/Flights/Drone.cs`, `Systems/Spacing.cs`).
-    /// Two columns are the whole of its private state - the scan phase comes from
-    /// `proj_age` and the height from the terrain, so neither is stored.</summary>
-    public static readonly string[] DRONE_COMPS = { "orbit", "orbit_act" };
+    /// circle, the point it circles (`Systems/Flights/Drone.cs`, `Systems/Spacing.cs`),
+    /// and its attitude, which is the one winged kind whose wing cannot be pointed
+    /// anywhere it likes from one tick to the next (`Systems/Flights/Roll.cs`).  The
+    /// scan phase comes from `proj_age` and the height from the terrain, so neither is
+    /// stored.</summary>
+    public static readonly string[] DRONE_COMPS = { "orbit", "orbit_act", "att" };
 
     public static readonly string[] CANISTER_COMPS = {
         "pos", "vel", "smoke_r", "smoke_t", "smoke_s", "canister",

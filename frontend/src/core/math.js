@@ -52,16 +52,27 @@ export function multiply(out, a, b) {
   return out;
 }
 
-// Rotation = Ry(yaw) * Rz(pitch); local +X is forward, +Y up, +Z right.
+// Rotation = Ry(yaw) * Rz(pitch); local +X is forward, +Y up, +Z right.  `roll` turns
+// the body about its own +X afterwards, which is the one thing a wing with ailerons
+// does that a hull never does: the up and right axes spin about the nose, positive
+// leaning the right wing down (`Systems/Flights/Roll.cs` is the same sign).
 // `composeInto` is the same arithmetic straight into an instance buffer at
 // `off`: the per-frame path writes thousands of instances and a fresh
 // `Float32Array` view per instance was the client's biggest allocation.
-export function composeInto(out, off, px, py, pz, yaw, pitch, sx, sy, sz) {
+export function composeInto(out, off, px, py, pz, yaw, pitch, sx, sy, sz, roll = 0) {
   const cy = Math.cos(yaw), syaw = Math.sin(yaw);
   const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  let ux = -cy * sp, uy = cp, uz = -syaw * sp;      // up, before the roll
+  let rx = -syaw, ry = 0, rz = cy;                  // right, before the roll
+  if (roll) {
+    const cr = Math.cos(roll), sr = Math.sin(roll);
+    const nu = ux * cr + rx * sr, nv = uy * cr + ry * sr, nw = uz * cr + rz * sr;
+    const nr = rx * cr - ux * sr, ns = ry * cr - uy * sr, nt = rz * cr - uz * sr;
+    ux = nu; uy = nv; uz = nw; rx = nr; ry = ns; rz = nt;
+  }
   out[off + 0] = cy * cp * sx; out[off + 1] = sp * sx; out[off + 2] = syaw * cp * sx; out[off + 3] = 0;
-  out[off + 4] = -cy * sp * sy; out[off + 5] = cp * sy; out[off + 6] = -syaw * sp * sy; out[off + 7] = 0;
-  out[off + 8] = -syaw * sz; out[off + 9] = 0; out[off + 10] = cy * sz; out[off + 11] = 0;
+  out[off + 4] = ux * sy; out[off + 5] = uy * sy; out[off + 6] = uz * sy; out[off + 7] = 0;
+  out[off + 8] = rx * sz; out[off + 9] = ry * sz; out[off + 10] = rz * sz; out[off + 11] = 0;
   out[off + 12] = px; out[off + 13] = py; out[off + 14] = pz; out[off + 15] = 1;
   return out;
 }

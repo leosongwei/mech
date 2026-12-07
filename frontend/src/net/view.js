@@ -8,7 +8,8 @@
 
 import { wrapPi } from '../core/math.js';
 import { CLASSES, decodeRow, measureAccel, newEntity, PROJ_TARGET_LINK, resetRow, ROWS } from './rows.js';
-import { CLOCK, CONTACT_QUANT, CONTACT_STRIDE, HEADER, PROJ_STRIDE, SMOKE_STRIDE, setBuffer } from './wire.js';
+import { BANK_STEPS, CLOCK, CONTACT_QUANT, CONTACT_STRIDE, HEADER, PROJ_STRIDE, SMOKE_STRIDE,
+         setBuffer } from './wire.js';
 
 export class View {
   constructor() {
@@ -77,6 +78,9 @@ export class View {
         vx: dv.getFloat32(off + 20, true),
         vy: dv.getFloat32(off + 24, true),
         vz: dv.getFloat32(off + 28, true),
+        // the round's own bank, off the wire as a signed quarter of a degree: zero for
+        // every kind that has no aileron to lean with
+        roll: dv.getInt8(off + 32) * BANK_STEPS,
       });
       off += PROJ_STRIDE;
     }

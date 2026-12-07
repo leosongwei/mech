@@ -128,9 +128,18 @@ public static class Seeker
                      row.vel, report: false);
                 return;
             }
-            // nothing on the side has seen it for `Datalink.MEMORY`: log it (the smoke test
-            // on the range is read straight out of the server log, at DEBUG) and fall
-            // through to this round's own memory
+            // Nothing on the side has seen it for `Datalink.MEMORY`, so the last picture
+            // of this hull anywhere is this round's own.  The hull is *still this round's*:
+            // a cut line of sight is not a reason to hand it back (`Systems/Targeting.cs`
+            // does the picking, and a round that gave up here would be picked for all over
+            // again on the very next tick - at 1.5 km, behind a ridge, the eye flickers in
+            // and out of its aperture every tick, so the assignment, the stare point and
+            // with them the demand the guidance flies turn into a square wave).
+            //
+            // What it flies instead is the walk below, at the last velocity the side had
+            // for it - the same thing the other kinds do behind smoke, and the reason a
+            // lock is a point and a velocity rather than an entity.  The log line is what
+            // the range's smoke test reads.
             if (log.IsEnabled(LogLevel.Debug))
                 log.LogDebug("seeker of missile {pid} lost the lock on hull {tid}: {why} "
                              + "on the line of sight ({dist:F0} m out, {age:F1} s in the air)",
@@ -138,6 +147,10 @@ public static class Seeker
             world.emit("seeker", ("x", eye.x), ("y", eye.y), ("z", eye.z),
                        ("faction", mine), ("tid", tid), ("proj", c.ids[i]), ("why", why),
                        ("dist", MathF.Round(MathUtil.dist(eye, live), 1)));
+            if (!c.has_mem(i)) set3(c.mem, i, live);    // nothing was ever written: last known
+            set3(c.mem, i, c.mem_at(i) + c.memv_at(i) * dt);
+            c.stare[i] = 1;
+            return;
         }
 
         // ---- no lock: stare at where the hull should be ---------------------

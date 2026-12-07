@@ -3,7 +3,7 @@
 > **读者**：机制维护者 / 外部集成
 > **一句话**：服务端每 tick 发什么、一位飞行员到底收到多少字节、链子堵了的时候怎么判断"堵"而不是"远"，以及小地图为什么不走快照。
 > **数值出处**：`Net/Netcode.cs`（`ROWS` / `ROW_*` / `TIER_*` / `CONTACT_*` / `FX_STRIDE` / `CLOCK` / `HEADER` / `snapshot_bytes` / `contacts_bytes` / `meta_payload` / `hearable`）、`Net/Server.cs`（`SNAP_EVERY` / `META_EVERY` / `IDLE_SLEEP_MS` / `Client.observe` / `game_loop`）、`Systems/Datalink.cs`、客户端 `frontend/src/net/*.js` 与 `core/config.js`（`TICK_HZ` / `SNAP_HZ`）
-> **核对**：1.45.0 / 2026-11-25
+> **核对**：1.51.0 / 2026-12-08
 
 ## 1. 规则
 
@@ -66,6 +66,10 @@ tick，一条独立的 JSON 消息）。
   （`d² ≤ K·v_closing`，与告警盘的 `seen`、机组的拦截判据同一条法则），其余位保持零。
   只落在观察锥里、通视但闭合速度为零的弹不解出——多普勒接收机对它没有回波。子弹（
   `PROJ_BULLET`）不使用这一位。
+* 弹丸行 **`+32`** 是一个**有符号字节的滚转角**：一步 1.4°（`BANK_STEPS` = 128/π），
+  覆盖 ±180°。只有游荡弹药有这个数——它是唯一会在空中压坡度的弹，其余三种写 0 并按原样
+  绘制（[flight.md](flight.md) §1.6）。四个浮点数的四元数在这里换成一个字节：1.5 m 的
+  机体从座舱里看不出更细的差别，而一行弹丸因此只贵 1 B。
 * 弹丸行本身不按数据链删除，tier 与死区仍按原规则执行；`TARGET_LINK` 只告诉客户端这行
   是否也可作为共享观察来源。车辆行则在 tier 判断之前过滤，未知敌方装甲不会进入 `keep`。
 * **玩家自己发射的弹丸不受 tier 限制**：一行弹丸的 `proj_pid` 等于接收者的 pid 时无条件
@@ -80,7 +84,7 @@ tick，一条独立的 JSON 消息）。
 * 每个 contacts tick 最多构建红、蓝两份字节，同阵营玩家共用对应一份；`contacts` 不分 tier。
   观察资格、当前有效性与失效时刻归 [datalink.md](datalink.md)。
 
-行宽不因这些字段改变：`ROW_MECH=80`、`ROW_VEHICLE=52`、`PROJ_STRIDE=32`，帧长仍由实际
+行宽不因这些字段改变：`ROW_MECH=80`、`ROW_VEHICLE=52`、`PROJ_STRIDE=33`，帧长仍由实际
 行数计算。
 
 ### 1.4 拥塞是排队，不是距离
@@ -139,7 +143,7 @@ HEADER 里的八项计数：5 个单位类 + 弹丸 + 烟 + 小地图行数
 | 时钟块 `CLOCK` | 16 |
 | 帧头 `HEADER` | 32（时钟块 + 八项 u16）|
 | 机甲 / 装甲车 / 指挥部 / 残骸·碉堡 / 步兵·平民·尸体 | 80 / 52 / 32 / 27 / 22 |
-| 弹丸、烟 | 32 / 33 |
+| 弹丸、烟 | 33 / 33 |
 | fx 行 | 24 |
 | 小地图行 | 6 |
 | meta | 约 1.9 kB（JSON，10 Hz）|

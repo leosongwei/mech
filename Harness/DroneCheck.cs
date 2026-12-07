@@ -53,6 +53,7 @@ public static class DroneCheck
         _hill();
         Console.WriteLine("\n== out of the tube: does it get up there? ==");
         _launch();
+        _miss();
         Console.WriteLine("\n== a hull coming at us ==");
         _head_on();
         Console.WriteLine("\n== sixteen let go at one hull, then at whatever is left ==");
@@ -821,6 +822,76 @@ public static class DroneCheck
             Console.WriteLine($"{v,10:0.0}   {hits}/3     {_median(close),7:0}   {peak,8:0}   "
                               + $"{slow,11:0.0}   {up,9:0}");
         }
+    }
+
+    /// <summary>One pass, or more?  A round that misses: what it does with the rest of
+    /// its battery.
+    ///
+    /// The law has no "one pass" state - the same three states are read off the state
+    /// every tick - so a miss ends nothing by itself: outside the dive window the bearing
+    /// turn puts the round back onto the hull, and the dive opens again when it arrives.
+    /// Whether that is worth anything is a question about *height*, and this row answers
+    /// it.  The hull is thrown 120 m sideways as the round closes to 40 m - a miss the
+    /// guidance cannot undo, which is what a hull swerving out of the last second looks
+    /// like - and the row prints each pass's closest approach, the lowest height it was
+    /// at, and where it ended.
+    ///
+    /// The answer is the turn radius: 46 m/s at the 40 deg cap is 258 m, so a miss at
+    /// twenty metres above the ground is a miss into the ground, not a second pass.  A
+    /// miss with height does come round, which is the same law that flies the ring for
+    /// five minutes.
+    /// </summary>
+    private static void _miss()
+    {
+        const float NUDGE = 120f, AT = 40f;
+        var world = _range();
+        var e = world.ecs;
+        float hx = 900f, hz = 900f, far = 1400f;
+        int tid = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, hx + far, hz, crew: false);
+        int round = Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE,
+                                      new Vec3(hx, world.terrain.height_at(hx, hz)
+                                                   + Defs.DRONE_AGL, hz),
+                                      new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life, tid,
+                                      mem: Head.deck(world, tid), memVel: Vec3.zero,
+                                      orbit: new Vec3(hx + far, 0f, hz));
+        bool nudged = false;
+        float low = 1e9f, best = 1e9f, bestAt = 0f, agl = 0f;
+        int pass = 1, dives = 0;
+        for (int t = 0; (float)t * DT < 200f; t++)
+        {
+            if (!world.ecs.is_alive(round))
+            {
+                Console.WriteLine($"a miss: lost on pass {pass} at {(float)t * DT:0} s, "
+                                  + $"{agl:0} m above the ground and {low:0} m was its lowest; "
+                                  + $"the turn it was in needs "
+                                  + $"{Defs.DRONE_CRUISE * Defs.DRONE_CRUISE / (Flight.GRAVITY * MathF.Tan(Defs.DRONE_BANK_MAX)):0} m");
+                return;
+            }
+            var st = _state(world.ecs, round);
+            var tp = e.fv("pos").get3(tid);
+            float d = MathUtil.dist(st.pos, new Vec3(tp.x, tp.y + 2f, tp.z));
+            agl = st.pos.y - world.terrain.height_at(st.pos.x, st.pos.z);
+            low = MathF.Min(low, agl);
+            if (d < best) { best = d; bestAt = (float)t * DT; }
+            else if (d > best + 60f)
+            {
+                Console.WriteLine($"  pass {pass}: closest {best,5:0} m at {bestAt,5:0} s, "
+                                  + $"lowest {low,3:0} m");
+                pass++;
+                best = 1e9f;
+                low = 1e9f;
+            }
+            if (!nudged && d < AT)
+            {
+                nudged = true;
+                var p = e.fv("pos");
+                p.set(tid, 2, tp.z + NUDGE);
+                e.fv("vel_cmd").set3(tid, 0f, 0f, 0f);
+                dives++;
+            }
+            world.update(DT);
+        }
+        Console.WriteLine($"a miss: still flying after 200 s, {pass} passes, last {agl:0} m up");
     }
 
     /// <summary>Out of the tube: the round as `Weapons.fire` hands it over - twenty

@@ -147,7 +147,17 @@ public static partial class Flights
                             float turn_r = speed * speed / MathF.Max(lift_max, 1e-3f);
                             float bearing = _bearing_error(p0, vhat, spot.Value);
                             float agl = MathF.Max(p0.y - spot.Value.y, 0f);
-                            window = MathF.Max(window, turn_r * bearing + agl * DIVE_LEAD);
+                            // the ground the dive needs is `DIVE_LEAD` per metre of height -
+                            // plus the ground the hull takes while the round descends it, and
+                            // that is the closing rate over this round's own ground speed.  A
+                            // hull driving at the round halves the time left, so the dive has
+                            // to open twice as far out: opened at the stationary hull's
+                            // distance, the round cannot come down in the time it has (free
+                            // fall is 6.4 s for 200 m; the line leaves 5.7) and it passes
+                            // twenty metres over the deck with the dive lit the whole way
+                            var (own, closing) = _closing(p0, vel, spot.Value, c.tvel_at(r.index));
+                            float lead = agl * DIVE_LEAD * MathF.Max(closing / MathF.Max(own, 1f), 1f);
+                            window = MathF.Max(window, turn_r * bearing + lead);
                         }
                         bool dive = spot is not null && _plan(p0, spot.Value) <= window;
                         if (dive)
@@ -161,7 +171,8 @@ public static partial class Flights
                             want = _pn_accel(p0, vel, spot!.Value, c.tvel_at(r.index),
                                              wd.pn_n)
                                    + new Vec3(0f, Flight.GRAVITY
-                                                  - _descent(p0, vhat, speed, spot.Value),
+                                                  - _descent(p0, vel, spot.Value,
+                                                             c.tvel_at(r.index)),
                                               0f);
                         }
                         else
@@ -285,14 +296,41 @@ public static partial class Flights
             /// nothing to close.  The rate the profile needs is `height / time-to-go`, and
             /// this is a first-order match on it, which is what keeps it from running away:
             /// a round that is sinking too fast asks for less, and one that has arrived
-            /// asks for all the wing has.</summary>
-            private static float _descent(Vec3 p0, Vec3 vhat, float speed, Vec3 aim)
+            /// asks for all the wing has.
+            ///
+            /// **The time to go is the *line's*, not this round's.**  The ground distance
+            /// closes at the round's own ground speed *less* the hull's component along the
+            /// line, which is the same closing rate proportional navigation sizes itself by.
+            /// Read as the round's own speed, a hull driving at it halves the time left and
+            /// therefore doubles the sink rate the profile needs: the round dives at half
+            /// the angle, arrives two hundred metres up and passes over.  That was the whole
+            /// of "the dive misses a hull that is coming at us" - 35 m short, all of it
+            /// vertical.</summary>
+            private static float _descent(Vec3 p0, Vec3 vel, Vec3 aim, Vec3 aim_vel)
             {
+                var (own, closing) = _closing(p0, vel, aim, aim_vel);
                 float plan = _plan(p0, aim);
                 if (plan < 1e-3f) return 0f;
-                float horiz = MathF.Max(speed * MathF.Max(vhat.horiz, 1e-3f), 1f);
-                float sink = MathF.Max(p0.y - aim.y, 0f) / MathF.Max(plan / horiz, 1e-3f);
-                return Math.Clamp(K_DIVE * (sink + vhat.y * speed), -CLIMB_MAX, CLIMB_MAX);
+                float togo = plan / MathF.Max(closing, 1f);
+                float sink = MathF.Max(p0.y - aim.y, 0f) / MathF.Max(togo, 1e-3f);
+                return Math.Clamp(K_DIVE * (sink + vel.y), -CLIMB_MAX, CLIMB_MAX);
+            }
+
+            /// <summary>The plan-view rate this round covers ground toward `aim`, and the
+            /// rate the *gap* shrinks - the same closing rate proportional navigation sizes
+            /// itself by.  A hull driving at the round makes the second larger than the
+            /// first; one running away makes it smaller, and a floor keeps the dive from
+            /// waiting forever on a hull that is outrunning it.</summary>
+            private static (float own, float closing) _closing(Vec3 p0, Vec3 vel, Vec3 aim,
+                                                               Vec3 aim_vel)
+            {
+                var flat = new Vec3(aim.x - p0.x, 0f, aim.z - p0.z);
+                float plan = flat.len;
+                if (plan < 1e-3f) return (0f, 1f);
+                var line = flat / plan;
+                float own = vel.x * line.x + vel.z * line.z;
+                float closing = (vel.x - aim_vel.x) * line.x + (vel.z - aim_vel.z) * line.z;
+                return (own, closing);
             }
 
             /// <summary>The heading channel: the horizontal lift that closes this

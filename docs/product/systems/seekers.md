@@ -8,7 +8,7 @@
 > 服务端 `Systems/Locking.cs`、`Systems/Beams.cs`、`Systems/Weapons.cs`、`Systems/Seeker.cs`、
 > `Systems/Sight/`（弹的观瞄头：`Slew.rs` / `Scan.cs` / `Look.cs` 的同目录兄弟）、
 > `Systems/Datalink.cs`、`Systems/Visibility.cs`
-> **核对**：1.47.0 / 2026-11-27
+> **核对**：1.51.0 / 2026-12-08
 
 ## 1. 规则
 
@@ -240,6 +240,11 @@
   在打的那一台。
 * **8 s 之后熄灯但保留锁**：一条太旧的猜测不值得照着飞，但目标是这台机器的——所以它回来
   的时候不需要重新"取得"。
+* **派给弹的车不因为丢一下视线就换掉**：游荡弹的派牌在 `Systems/Targeting.cs`，导引头只刷新
+  凝视点与速度。视线被地形或烟切断时它飞自己记忆里那个点，车还是这台车的，直到车死。把
+  它交回去等于每 tick 重新派一次牌——在一千五百米外的山脊后面，视线逐 tick 一闪一断，
+  指派、凝视点与制导的需求就会一起变成方波（[../dev/checks.md](../../dev/checks.md) 的
+  `drone` 一节）。
 
 ## 5. 实测
 

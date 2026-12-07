@@ -252,15 +252,17 @@ public static partial class Defs
                                                       length: 1.70f, centre: 0.0f,
                                                       end: 0.25f, frame: 0.025f, elev: 0.18f);
     // The loitering munition's rack: sixteen cells, four across and four high, at the
-    // top attack's cell size and elevation.  A cell is a cell - what leaves it is the
-    // round's own body (`body`), and the launcher only has to be wide enough that
-    // four rows of four fit.  Bolted at the top attack's quadrant, because these
-    // rounds climb before they have any speed to fly on.  Its cells are square: the
-    // munition is a boxed airframe, so the launcher it comes out of is a grid of
-    // square mouths rather than the rocket nest's hexagons.
+    // top attack's cell size.  A cell is a cell - what leaves it is the round's own
+    // body (`body`), and the launcher only has to be wide enough that four rows of
+    // four fit.  Bolted, at 30 degrees: this round flies on a wing that is square to
+    // its own path, so a tube laid higher buys the climb with the speed the wing needs
+    // to make it (`Systems/Flights/Drone.cs`), and a flatter tube also puts the round
+    // on its way to close ground sooner.  Its cells are square: the munition is a boxed
+    // airframe, so the launcher it comes out of is a grid of square mouths rather than
+    // the rocket nest's hexagons.
     public static readonly RackSpec RACK_LOITER = rack(4, 4, 16, bore: 0.24f, pitch: 0.28f,
                                                       length: 1.70f, centre: 0.0f,
-                                                      end: 0.25f, frame: 0.025f, elev: 0.73299f,
+                                                      end: 0.25f, frame: 0.025f, elev: 0.5235988f,
                                                       bolted: true, tube: "square");
 }
 
@@ -1671,6 +1673,28 @@ public static partial class Defs
     // span it covers - a property, not a fault (`Systems/Sight/Slew.cs`).
     public const float DRONE_GAZE_RATE = 90.0f * MathF.PI / 180.0f;
     public const float DRONE_ORBIT_R = 250.0f;  // m, the circle it searches from
+    // rad/s the ailerons roll the wing at.  The airframe has one surface per wing and
+    // no rudder, so a course change is paid for in bank before it is paid for in lift
+    // (`Systems/Flights/Roll.cs`): at 180 deg/s a quarter roll is half a second, which
+    // is short against the 36 s the circle takes and long enough that a hard turn sags
+    // for a moment before the height channel catches it.
+    public const float DRONE_ROLL_RATE = 180.0f * MathF.PI / 180.0f;
+    // rad, the steepest bank the guidance asks for.  A turn is paid for in induced
+    // drag that grows with the square of the lift coefficient, so there is a bank
+    // past which the round spends its speed as fast as the motor can hand it back:
+    // at the cruise that line is 45 deg, where `cd0 + k_cl * cl^2` takes the whole
+    // 8 m/s^2 of thrust.  40 deg keeps a metre a second squared of it in hand, and
+    // it is still inside the 35 deg the 250 m circle needs, so the ring is flown at
+    // the bank the circle asks for rather than at this cap
+    // (`Systems/Flights/Drone.cs::_wing`).
+    public const float DRONE_BANK_MAX = 40.0f * MathF.PI / 180.0f;
+    // rad, the same cap for the terminal dive, where it can be much wider: there is
+    // no height band left to hold and no circle to come back to, and the line the
+    // round must fly is proportional navigation's, which is a lateral command.  What
+    // both caps are for is the same thing - the wing never goes flat, because a wing
+    // at ninety degrees is a wing with no lift and then the dive is a fall
+    // (`Systems/Flights/Drone.cs::_wing`).
+    public const float DRONE_BANK_DIVE = 75.0f * MathF.PI / 180.0f;
     // m: an unlocked shot circles the ground the pilot's cross is on, at most this
     // far out, and this far along the bearing when the cross is in the sky.  The
     // client's own walk stops here too (`core/config.js::DRONE_REACH`), so the cap

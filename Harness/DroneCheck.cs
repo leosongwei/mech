@@ -36,6 +36,8 @@ public static class DroneCheck
         _transit();
         Console.WriteLine("\n== the circle, five minutes of it ==");
         _loiter();
+        Console.WriteLine("\n== the roll: what leaning costs and what it buys ==");
+        _bank();
         Console.WriteLine("\n== the swarm: eight told to circle one point ==");
         _swarm();
         Console.WriteLine("\n== the dive ==");
@@ -70,12 +72,26 @@ public static class DroneCheck
     /// is therefore the rate, and the distance and time of the passes that did find
     /// it.  A hull that is never found is a hull the optics cannot recognise, which is
     /// what the 1 %-of-field-of-view rule is for.
+    ///
+    /// The hulls stand on the ground track the round actually flies, taken from a probe
+    /// flight of the same launch: the munition's law bends its path toward the point it
+    /// circles, so the line it was fired along is not the line it flies, and what these
+    /// rows measure is the optics rather than the shape of a turn.
     /// </summary>
     private static void _scan()
     {
         const int PHASES = 6;
-        Console.WriteLine($"{PHASES} passes per row, 900 m of straight flight over the hull");
+        Console.WriteLine($"{PHASES} passes per row, 900 m down the path the round flies");
         Console.WriteLine("target       offset m   found   lock at m   lock at s");
+        // The point is 2.6 km down the lane and inside the map (`Systems/Spacing.cs`
+        // keeps a centre two radii off the edge, so a point outside it would be clamped
+        // to the wall and the rows would measure the clamp instead of the search).
+        float hx = 700f, hz = 2600f;
+        var orbit = new Vec3(hx + 2600f, 0f, hz);
+        var track = _track(hx, hz, orbit, 90f);
+        var station = _along(track, 900f);
+        Console.WriteLine($"  the path is {_drift(station.p, hx + 900f, hz),4:0} m off the line it was "
+                          + "fired along, 900 m out");
         foreach (var (name, etype) in new[]
                  {
                      ("mech", Defs.ETYPE_MECH), ("apc", Defs.ETYPE_APC),
@@ -90,23 +106,21 @@ public static class DroneCheck
                 for (int k = 0; k < PHASES; k++)
                 {
                     var world = _range();
-                    float hx = 2400f, hz = 900f;
-                    // The target stands 900 m down the line of flight, and each pass
-                    // puts it 20 m further out: the sweep is a function of the round's
-                    // age, so moving the window the target is inside of moves the phase
-                    // the optics meet it at.  Twenty metres is half a second of flight
-                    // and the sweep crosses a bearing every two, so six passes sample
-                    // the whole cycle.
-                    Check.Unit(world, etype, Defs.FACTION_BLUE, hx + 900f + k * 20f,
-                                     hz + off, crew: false);
-                    // the munition flies east at its cruise, over the target, and its
-                    // circle is the reach further on: nothing but the search decides when it
-                    // sees anything
+                    // The target stands 900 m along the path, and each pass puts it 20 m
+                    // further out: the sweep is a function of the round's age, so moving
+                    // the window the target is inside of moves the phase the optics meet
+                    // it at.  Twenty metres is half a second of flight and the sweep
+                    // crosses a bearing every two, so six passes sample the whole cycle.
+                    var (sp, dir) = _along(track, 900f + k * 20f);
+                    var across = new Vec3(-dir.z, 0f, dir.x).unit;
+                    var at = new Vec3(sp.x + across.x * off, 0f, sp.z + across.z * off);
+                    Check.Unit(world, etype, Defs.FACTION_BLUE, at.x, at.z, crew: false);
+                    // the munition flies its own path at its cruise, and its circle is the
+                    // reach further on: nothing but the search decides when it sees anything
                     var p = new Vec3(hx, world.terrain.height_at(hx, hz) + Defs.DRONE_AGL, hz);
                     int round = Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE,
                                                   p, new Vec3(Defs.DRONE_CRUISE, 0f, 0f),
-                                                  WD.life, -1,
-                                                  orbit: new Vec3(hx + Defs.DRONE_REACH, 0f, hz));
+                                                  WD.life, -1, orbit: orbit);
                     var (dist, secs) = _until_target(world, round, 90f);
                     if (secs < 0f) continue;
                     found++;
@@ -118,6 +132,44 @@ public static class DroneCheck
             }
         }
     }
+
+    /// <summary>The ground track a launch actually flies, sampled by the tick.  The
+    /// probe is fired from the same place at the same speed with the same point to
+    /// circle and no target, so its path is the one every pass of the same launch
+    /// takes until the optics find something.</summary>
+    private static List<Vec3> _track(float hx, float hz, Vec3 orbit, float seconds)
+    {
+        var world = _range();
+        var p = new Vec3(hx, world.terrain.height_at(hx, hz) + Defs.DRONE_AGL, hz);
+        int round = Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
+                                      new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life, -1,
+                                      orbit: orbit);
+        var pts = new List<Vec3>();
+        for (int t = 0; (float)t * DT < seconds && world.ecs.is_alive(round); t++)
+        {
+            world.update(DT);
+            pts.Add(_state(world.ecs, round).pos);
+        }
+        return pts;
+    }
+
+    /// <summary>The point on a track `metres` of path in, and the direction it is flown
+    /// in there.</summary>
+    private static (Vec3 p, Vec3 dir) _along(List<Vec3> track, float metres)
+    {
+        float s = 0f;
+        for (int i = 1; i < track.Count; i++)
+        {
+            float step = MathUtil.dist(track[i - 1], track[i]);
+            if (s + step >= metres) return (track[i], (track[i] - track[i - 1]).unit);
+            s += step;
+        }
+        return (track[^1], new Vec3(1f, 0f, 0f));
+    }
+
+    /// <summary>How far a point on the map is from the line between two others, in the
+    /// map plane.</summary>
+    private static float _drift(Vec3 p, float x, float z) => MathUtil.dist2d(p.x, p.z, x, z);
 
     /// <summary>The transit row: 2 km of straight flight over whatever the map has,
     /// with the height it keeps.</summary>
@@ -133,8 +185,13 @@ public static class DroneCheck
         _report_band("transit", agl, speed_min, speed_max);
     }
 
-    /// <summary>The circle: fired unlocked at a point 400 m off, so it arrives, turns
-    /// onto the circle and stays there for the rest of the battery.</summary>
+    /// <summary>The circle: fired unlocked at a point 400 m off, so it spirals in, turns
+    /// onto the ring and stays there for the rest of the battery.
+    ///
+    /// The approach is a tangent bent by the radius error, so the round closes the last
+    /// few tens of metres slowly and never has to cross the ring to be on it.  What the
+    /// row therefore reports is when the radius first came inside 25 m of the ring, the
+    /// lap, and the band the settled part held.</summary>
     private static void _loiter()
     {
         var world = _range();
@@ -144,7 +201,8 @@ public static class DroneCheck
         int round = Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                       new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life, -1,
                                       orbit: orbit);
-        float entered = -1f;
+        float settled = -1f;
+        var radii = new List<float>();
         float turned = 0f, prev_yaw = 0f;
         bool steering = false;
         var agl = new List<float>();
@@ -163,23 +221,152 @@ public static class DroneCheck
             if (!world.ecs.is_alive(round)) break;
             var (p1, v1) = _state(world.ecs, round);
             if (world.ecs.iv("target")[round] >= 0) break;   // a lock ends the circle
-            if (entered < 0f
-                && MathUtil.dist2d(p1.x, p1.z, orbit.x, orbit.z) <= Defs.DRONE_ORBIT_R)
-                entered = (t + 1) * DT;
+            float radius = MathUtil.dist2d(p1.x, p1.z, orbit.x, orbit.z);
+            if (settled < 0f && MathF.Abs(radius - Defs.DRONE_ORBIT_R) <= 25f)
+                settled = (t + 1) * DT;
+            if (settled >= 0f) radii.Add(radius);
             agl.Add(p1.y - world.terrain.height_at(p1.x, p1.z));
             speeds.Add(v1.len);
         }
         float laps = turned / (2f * MathF.PI);
-        Console.WriteLine($"entered the circle at {entered,5:0.0} s, "
-                          + $"turned {laps:0.00} laps");
-        // the settled part: one lap to arrive and turn onto the ring, the rest of the
-        // battery on it
-        int settled = Math.Min(agl.Count - 1, Math.Max(0, (int)(40f / DT)));
-        int n = agl.Count - settled;
-        _report_band("loiter", agl.GetRange(settled, n),
-                     Min(speeds, settled), Max(speeds, settled));
+        Console.WriteLine($"settled on the ring at {settled,5:0.0} s "
+                          + $"(radius {Min(radii, 0),3:0}-{Max(radii, 0),3:0} m of "
+                          + $"{Defs.DRONE_ORBIT_R:0}), turned {laps:0.00} laps");
+        // the band row reads the part after the ring is reached
+        int from = Math.Min(agl.Count - 1, Math.Max(0, (int)(40f / DT)));
+        int n = agl.Count - from;
+        _report_band("loiter", agl.GetRange(from, n),
+                     Min(speeds, from), Max(speeds, from));
+        _approach();
     }
 
+
+    /// <summary>The roll: the one thing an attitude buys, measured three ways.
+    ///
+    /// Straight and level, the wing stays level - a round leaning on its own is spending
+    /// lift on nothing and would be drawn rolling for no reason.  On the ring, the lean
+    /// is the one a coordinated turn needs: `atan(v²/r / g)` is 34 deg for 250 m at
+    /// 39 m/s.  And a reversal - the point it circles put behind it, which is a half
+    /// turn - is a roll the round has to fly, so the row reports the peak lean, the
+    /// seconds until the wing is 30 deg over, and the band it held while it came round:
+    /// a wing that is busy rolling is a wing that is not holding height, and that
+    /// trade is the whole point of the ailerons being slower than the demand.
+    ///
+    /// The peak is `DRONE_BANK_MAX`: the law asks for nothing steeper, however far
+    /// round the point it has to come, so a peak over 40 deg is a law that has lost
+    /// the cap and a peak under 35 is a ring it can no longer fly.
+    /// </summary>
+    private static void _bank()
+    {
+        const float DEG = 180f / MathF.PI;
+        {
+            var world = _range();
+            int round = _spawn(world, 600f, 2600f, new Vec3(600f + Defs.DRONE_REACH, 0f,
+                                                              2600f));
+            var bank = new List<float>();
+            for (int t = 0; (float)t * DT < 20f && world.ecs.is_alive(round); t++)
+            {
+                world.update(DT);
+                bank.Add(MathF.Abs(_bank_of(world.ecs, round)) * DEG);
+            }
+            Console.WriteLine($"level     leaning {_median(bank),3:0} deg "
+                              + $"(median over 20 s of straight flight)");
+        }
+        {
+            // the circle: 400 m off, so it arrives, turns onto the ring and settles
+            var world = _range();
+            var orbit = new Vec3(2400f, 0f, 2000f);
+            int round = _spawn(world, 2000f, 2000f, orbit);
+            var bank = new List<float>();
+            for (int t = 0; (float)t * DT < 120f && world.ecs.is_alive(round); t++)
+            {
+                world.update(DT);
+                if ((float)t * DT < 60f) continue;
+                bank.Add(_bank_of(world.ecs, round) * DEG);
+            }
+            float speed = _state(world.ecs, round).vel.len;
+            float need = MathF.Atan(speed * speed / Defs.DRONE_ORBIT_R / Flight.GRAVITY) * DEG;
+            Console.WriteLine($"ring      leaning {_median(bank),3:0} deg on the way round "
+                              + $"({need:0} deg for {Defs.DRONE_ORBIT_R:0} m at {speed:0.0} m/s), "
+                              + $"{Min(bank, 0),3:0} to {Max(bank, 0),3:0} deg");
+        }
+        {
+            // a reversal: the circle is put 300 m behind the round two seconds in
+            var world = _range();
+            const float HX = 1000f, HZ = 2600f;
+            int round = _spawn(world, HX, HZ, new Vec3(HX + Defs.DRONE_REACH, 0f, HZ));
+            float peak = 0f, at45 = -1f, secs = 0f;
+            var agl = new List<float>();
+            for (int t = 0; (float)t * DT < 60f && world.ecs.is_alive(round); t++)
+            {
+                if (t == 0) { world.update(DT); continue; }
+                if (t == 60)     // two seconds out, told to go back the way it came
+                {
+                    int row = world.ecs.row_of(round);
+                    var att = world.ecs.arch_of(round)!.f("orbit_act");
+                    att[row * 3] = HX - 300f; att[row * 3 + 2] = HZ + 300f;
+                    var told = world.ecs.arch_of(round)!.f("orbit");
+                    told[row * 3] = HX - 300f; told[row * 3 + 2] = HZ + 300f;
+                    secs = 0f;
+                }
+                world.update(DT);
+                float bank = _bank_of(world.ecs, round) * DEG;
+                peak = MathF.Max(peak, MathF.Abs(bank));
+                if (t > 60) secs += DT;
+                if (at45 < 0f && t > 60 && MathF.Abs(bank) >= 30f) at45 = secs;
+                var (p, _) = _state(world.ecs, round);
+                agl.Add(p.y - world.terrain.height_at(p.x, p.z));
+            }
+            Console.WriteLine($"reversal  peak {peak,3:0} deg, 30 deg over after "
+                              + $"{(at45 < 0f ? "never" : $"{at45:0.00} s")}, band "
+                              + $"{Min(agl, 0),3:0}-{Max(agl, 0),3:0} m");
+        }
+    }
+
+    /// <summary>The bank this round is wearing, from its attitude quaternion.</summary>
+    private static float _bank_of(ECS e, int round)
+    {
+        var a = e.arch_of(round)!;
+        int row = e.row_of(round);
+        var q = Quat.at(a.f("att"), row);
+        var (_, vel) = _state(e, round);
+        return Flights.bank_of(q, vel.unit);
+    }
+
+    /// <summary>The approach from far out: a round fired unlocked at a point 2.6 km down
+    /// the lane has to reach it and stay on the ring, and the law that gets it there is
+    /// the same one that holds it - the tangent, bent by the radius error, read off the
+    /// state every tick.  What this row reports is the distance to the centre it holds,
+    /// sampled every ten seconds: it has to fall to a loiter radius and stay, not settle
+    /// into some circle of its own short of the point.
+    /// </summary>
+    private static void _approach()
+    {
+        var world = _range();
+        float hx = 700f, hz = 2600f;
+        var orbit = new Vec3(hx + 2600f, 0f, hz);
+        var p = new Vec3(hx, world.terrain.height_at(hx, hz) + Defs.DRONE_AGL, hz);
+        int round = Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
+                                      new Vec3(Defs.DRONE_CRUISE, 0f, 0f), WD.life, -1,
+                                      orbit: orbit);
+        var line = new List<string>();
+        var radii = new List<float>();
+        float on = -1f;
+        for (int t = 0; (float)t * DT < 120f && world.ecs.is_alive(round); t++)
+        {
+            world.update(DT);
+            var c = world.ecs.fv("orbit_act").get3(round);
+            var q = _state(world.ecs, round).pos;
+            float d = MathUtil.dist2d(q.x, q.z, c.x, c.z);
+            if (on < 0f && d <= Defs.DRONE_ORBIT_R + 25f) on = (t + 1) * DT;
+            if (on >= 0f) radii.Add(d);
+            if (t % 300 == 0) line.Add($"{(float)t * DT:0}s {d:0}");
+        }
+        Console.WriteLine($"approach  told to circle a point 2.6 km out: on the ring by "
+                          + $"{(on < 0f ? "never" : $"{on:0} s")}, "
+                          + $"radius {Min(radii, 0),3:0}-{Max(radii, 0),3:0} m");
+        Console.WriteLine("          " + string.Join("  ", line));
+    }
 
     /// <summary>Where the side puts the rounds that have nothing to do: `Systems/Spacing.cs`
     /// on its own, with no flight in the loop.
@@ -415,20 +602,6 @@ public static class DroneCheck
                         float d = MathUtil.dist(st.pos, new Vec3(tp.x, tp.y + 2f, tp.z));
                         if (d < best) best = d;
                         float hp0 = e.is_alive(tid) ? e.fv("hp")[tid] : 0f;
-                        if (Environment.GetEnvironmentVariable("MECH_DRONE_DBG") == "1"
-                            && range == 550f && v == 27.8f && k == 0 && t % 6 == 0
-                            && (float)t * DT > 6f)
-                        {
-                            var a0 = world.ecs.arch_of(round);
-                            int r0 = world.ecs.row_of(round);
-                            float ang = MathF.Atan2(-st.vel.y, MathF.Sqrt(st.vel.x * st.vel.x
-                                                      + st.vel.z * st.vel.z)) * 180f / MathF.PI;
-                            Console.WriteLine($"   t={(float)t * DT,5:0.0} plan={MathF.Sqrt((st.pos.x-tp.x)*(st.pos.x-tp.x)+(st.pos.z-tp.z)*(st.pos.z-tp.z)),5:0} "
-                                + $"agl={st.pos.y - world.terrain.height_at(st.pos.x, st.pos.z),4:0} ang={ang,5:0} "
-                                + $"spd={st.vel.len,4:0.0} awant={a0!.f("a_want")[r0],5:0.0} "
-                                + $"adiry={a0.f("a_dir")[r0*3+1],5:0.00} adirz={a0.f("a_dir")[r0*3+2],5:0.00} "
-                                + $"lock={e.iv("target")[round],3} d={d,5:0} tvel={e.fv("tgt_vel").get(round, 2),4:0.0}");
-                        }
                         world.update(DT);
                         if (!world.ecs.is_alive(round) || !e.is_alive(tid))
                         {
@@ -651,7 +824,7 @@ public static class DroneCheck
     }
 
     /// <summary>Out of the tube: the round as `Weapons.fire` hands it over - twenty
-    /// metres a second up a 42 degree tube - and the shape of its climb, locked at a
+    /// metres a second up the rack's own quadrant - and the shape of its climb, locked at a
     /// hull three kilometres away and unlocked at a circle four.
     ///
     /// Nothing else in this file starts at the launch, and the launch is the one place
@@ -673,7 +846,7 @@ public static class DroneCheck
                 tid = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, hx + reach, hz,
                                        crew: false);
             float gy = world.terrain.height_at(hx, hz);
-            var dir = MathUtil.dir_from(0f, 0.73299f);      // the tube's own quadrant
+            var dir = MathUtil.dir_from(0f, Defs.RACK_LOITER.elev);   // the tube's own quadrant
             var p = new Vec3(hx, gy + 1.6f, hz);
             int round = Check.Round(world, -1, Defs.FACTION_RED, WID, Defs.PROJ_DRONE, p,
                                           new Vec3(dir.x * 20f, dir.y * 20f, dir.z * 20f),
@@ -683,7 +856,7 @@ public static class DroneCheck
                                           orbit: new Vec3(hx + reach, 0f, hz));
             var byT = new List<string>();
             var byX = new List<string>();
-            float nextX = 100f, band = -1f, peak = 0f;
+            float nextX = 100f, band = -1f, peak = 0f, slow = 1e9f, low = 1e9f;
             for (int t = 0; (float)t * DT < 40f; t++)
             {
                 world.update(DT);
@@ -692,6 +865,9 @@ public static class DroneCheck
                 float agl = st.pos.y - world.terrain.height_at(st.pos.x, st.pos.z);
                 float gone = MathUtil.dist2d(st.pos.x, st.pos.z, hx, hz);
                 peak = MathF.Max(peak, agl);
+                // after the first two seconds the motor owns the speed: what the row
+                // reports is whether the wing ever took back what the launch needed
+                if (t > 60) { slow = MathF.Min(slow, st.vel.len); low = MathF.Min(low, agl); }
                 if (band < 0f && agl >= Defs.DRONE_AGL_MIN) band = (t + 1) * DT;
                 if (t % 15 == 0) byT.Add($"{(float)t * DT:0}s {agl:0}");
                 if (gone >= nextX)
@@ -701,7 +877,8 @@ public static class DroneCheck
                 }
             }
             Console.WriteLine($"\n{(locked ? "locked 3 km" : $"unlocked {reach / 1000f:0.#} km")}: in the band at "
-                              + $"{(band < 0f ? "never" : $"{band:0.0} s")}, peak {peak:0} m");
+                              + $"{(band < 0f ? "never" : $"{band:0.0} s")}, peak {peak:0} m, "
+                              + $"slowest {slow:0.0} m/s, lowest {low:0} m");
             Console.WriteLine("  by time   " + string.Join("  ", byT));
             Console.WriteLine("  by ground " + string.Join("  ", byX));
         }

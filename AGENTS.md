@@ -166,7 +166,7 @@ Systems/    每系统一个文件，`run(world, dt)`
   Movement/{Foot,Vehicle,Mech/{Steer,CrewDrive,Thrust,Slope,Drag,Ground},Support/{Drive,Integrate}}
   Sweep Beams FirstHit Impact Blasts Mortality Economy Debris Sight Smoke Seeker
   Sight/{Columns,Head,Scan,Slew,Link,Tags}   # 观瞄头：机组与制导弹药共用
-  Flights/{Flights,Columns,Expire,Airframe,Look,Saclos,Top,Drone,Ballistic}
+  Flights/{Flights,Columns,Expire,Airframe,Roll,Look,Saclos,Top,Drone,Ballistic}
   AI/{Sense,Threats,Intercept,Engage*,Wander}  AI/Strategies/Raid
   AI/Support/{Tags,Crew,Policy,Engage,ThreatTable,Pipeline,WorkGate}
   AI/Tasks/{Tags,AiTaskQueue,AiTaskExecute,AiTaskFront,AiTaskRaid}
@@ -196,6 +196,7 @@ unstick, movement,                  # 受困机体先被移离，随后各驾驶
 sweep.spheres, beams, expire,       # 本 tick 的命中球、激光、电池到期
 rounds' sight,                      # 弹的观瞄链：look(stare/search), slew.round, scan, seeker
 flight_ballistic/rocket/saclos/top, # 每种弹体一个飞行系统
+roll,                               # 副翼：把翼面滚到制导索要的方向（只有巡飞弹有姿态）
 first_hit_ground/structures/units/fuse,   # 各弹道段遇到的对象（仅记录）
 impact,                             # 该记录的唯一读者；在此终结弹体
 blasts, mortality, economy, debris, # 伤害链，按此顺序
@@ -225,6 +226,7 @@ tick 末尾落地，所以行集在一个 tick 内只长不缩。
 | `hp` | `Combat.apply`（及 `Shop` 的维修） | 任何系统均可读，但以其所在 tick 阶段为准 |
 | `should_be_deleted` | `ECS.mark_deleted` | 本 tick 已判死、行还在；`commit` 收走。读者照常结算它 |
 | `first_hit_record` | 各飞行系统（重新置位）与各碰撞系统（`if t < first_hit_t`） | 仅 `Impact` 读取 |
+| `att` | `Flights.Roll`（出管时由 `World.spawn_round` 初始化） | 巡飞弹的机体姿态四元数；快照把它读成一个字节的坡度角，其余弹种没有这一列 |
 | `ai_task_*` / `ai_q_*` | `Tasks/`（策略入队、`AiTaskQueue` 弹队、`AiTaskExecute` 推进、`AiSupply` 推进补给） | 机甲的任务与队列；决策全部在组件里，不按 eid 建表 |
 | `arr_*` | 驱动器（`Drive` 的到达记录），`AiNavigate` 读后清除 | 本 tick 真实走到的路点；跳过（`arr_skip`）不算到达 |
 | `ai_route_id` / `ai_route_seq` | `AiPlan` 写、`AiMove` 交付给 `nav_*` | 任务交出的路线及其代次；代次不符的规划与绕行一律丢弃 |

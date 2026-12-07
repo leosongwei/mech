@@ -336,24 +336,28 @@ function squareTube() {
 //
 // One instance draws the whole airframe, because a battle has hundreds of these
 // rounds in the air at once and a model of five pieces would be five instances
-// each. The parts are authored in metres in the round's own frame (+Y forward,
-// +X down, +Z across - where `FORWARD + pitch` puts a Y-axis primitive) and
-// divided by the two yardsticks the instance is scaled by, so `body` in the
-// weapon table still decides how big a drone is drawn.
+// each. The parts are authored in metres in the frame `compose` turns (+X
+// forward, +Y up, +Z right) rather than in the Y-forward frame `FORWARD` puts
+// the stock primitives in, because the roll is a turn about that +X: a model
+// drawn with its nose on +Y would be swung sideways by it instead of banked
+// (`core/math.js` `composeInto`). Every dimension is divided by the two
+// yardsticks the instance is scaled by, so `body` in the weapon table still
+// decides how big a drone is drawn.
 const DRONE_LEN = 1.50, DRONE_SIDE = 0.18;
 function drone() {
   const m = new Mesh();
-  const part = (cx, cy, cz, hx, hy, hz) => block(m,
-    [cx / DRONE_SIDE, cy / DRONE_LEN, cz / DRONE_SIDE],
-    [hx / DRONE_SIDE, hy / DRONE_LEN, hz / DRONE_SIDE]);
-  part(0, 0, 0, 0.09, 0.75, 0.09);                  // fuselage: 0.18 m square
-  part(-0.094, 0.42, 0, 0.004, 0.15, 0.80);         // wing over the nose, 1.60 m span, 8 mm thick
-  part(0.094, -0.50, 0, 0.004, 0.12, 0.80);         // wing under the tail
+  // the round's own frame: forward, up, right - each over its own yardstick
+  const part = (fwd, up, right, hf, hu, hr) => block(m,
+    [fwd / DRONE_LEN, up / DRONE_SIDE, right / DRONE_SIDE],
+    [hf / DRONE_LEN, hu / DRONE_SIDE, hr / DRONE_SIDE]);
+  part(0, 0, 0, 0.75, 0.09, 0.09);                  // fuselage: 0.18 m square
+  part(0.42, 0.094, 0, 0.15, 0.004, 0.80);          // wing over the nose, 1.60 m span, 8 mm thick
+  part(-0.50, -0.094, 0, 0.12, 0.004, 0.80);        // wing under the tail
   // the two fins: flush against the fuselage's side walls (inner face on the
   // wall at +-0.09) and standing out of the roof, the way a stowed fin lies
   // along the side and springs up when the round is launched
-  part(-0.20, -0.56, 0.094, 0.11, 0.09, 0.004);
-  part(-0.20, -0.56, -0.094, 0.11, 0.09, 0.004);
+  part(-0.56, 0.20, 0.094, 0.09, 0.11, 0.004);
+  part(-0.56, 0.20, -0.094, 0.09, 0.11, 0.004);
   return m.build();
 }
 

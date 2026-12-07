@@ -144,12 +144,13 @@ export class Bodies {
     return [...this.opaque, ...this.blended].map((l) => l.mesh);
   }
 
-  // An opaque body: a hull, a part, a tracer, a canister, a smoke puff.
-  put(prim, px, py, pz, yaw, pitch, sx, sy, sz, r, g, b, a = 1) {
+  // An opaque body: a hull, a part, a tracer, a canister, a smoke puff.  `roll` is
+  // only ever a round's: a body that flies leans, one that stands does not.
+  put(prim, px, py, pz, yaw, pitch, sx, sy, sz, r, g, b, a = 1, roll = 0) {
     const layer = this.opaque[prim];
     const off = layer.slot();
     if (off < 0) return;
-    composeInto(layer.data, off, px, py, pz, yaw, pitch, sx, sy, sz);
+    composeInto(layer.data, off, px, py, pz, yaw, pitch, sx, sy, sz, roll);
     layer.data[off + 16] = r;
     layer.data[off + 17] = g;
     layer.data[off + 18] = b;
@@ -157,11 +158,11 @@ export class Bodies {
   }
 
   // A blended sprite: dirt, sparks, fire, a missile's trail.
-  putA(prim, px, py, pz, yaw, pitch, sx, sy, sz, r, g, b, a) {
+  putA(prim, px, py, pz, yaw, pitch, sx, sy, sz, r, g, b, a, roll = 0) {
     const layer = this.blended[prim];
     const off = layer.slot();
     if (off < 0) return;
-    composeInto(layer.data, off, px, py, pz, yaw, pitch, sx, sy, sz);
+    composeInto(layer.data, off, px, py, pz, yaw, pitch, sx, sy, sz, roll);
     layer.data[off + 16] = r;
     layer.data[off + 17] = g;
     layer.data[off + 18] = b;

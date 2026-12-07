@@ -42,11 +42,20 @@ export function projectile(b, p, ctx) {
     // is the second: a lens whose diameter is the fuselage's square side, half
     // proud of the nose.  The round has a ducted fan, so nothing burns behind
     // it - no flame here, and no trail either (`fx/dispatch.js`).
+    //
+    // The wing leans: `roll` is the bank the server flies the airframe at, so a
+    // round turning onto a hull is drawn with the wing it is pulling with, and one
+    // crossing the ring leans the same way it does.  Nothing else on the field rolls,
+    // which is why this one number rides the wire and no hull carries one.  It is a
+    // turn about the round's own +X, so this airframe is laid out in the frame
+    // `compose` turns and takes the bare `pitch` - the stock primitives' `FORWARD`
+    // puts their nose on +Y, where the roll would swing them sideways instead.
     const size = (wd && wd.body) || [0.18, 1.50];
     const side = size[0], len = size[1];
     const put = (mesh, d, sx, sy, sz, colour) => at(b, mesh, fake, yaw,
-      FORWARD + pitch, 0, d * Math.sin(pitch), d * Math.cos(pitch), sx, sy, sz, colour);
-    put(PRIM.DRONE, 0, side, len, side, DRONE_HULL);
+      pitch, 0, d * Math.sin(pitch), d * Math.cos(pitch), sx, sy, sz, colour,
+      undefined, p.roll);
+    put(PRIM.DRONE, 0, len, side, side, DRONE_HULL);
     put(PRIM.SPHERE, len * 0.5, side, side, side, DRONE_LENS);
   } else {
     // Every piece sits `d` metres along the round's own flight path, not along

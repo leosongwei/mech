@@ -265,8 +265,12 @@ public sealed class World
             Systems.Flights.Guidance.Top.run, Systems.Flights.Guidance.Saclos.run,
             Systems.Flights.Guidance.Loiter.run,
             // the airframe, seven stages over one accumulator: two derivations, four
-            // forces that only add to `acc`, and the one integration that spends it
-            Systems.Flights.Airflow.run, Systems.Flights.AoA.run,
+            // forces that only add to `acc`, and the one integration that spends it.
+            // Between the airflow and the angle of attack sits the loitering round's
+            // ailerons, which turn the guidance's demand into the direction its wing is
+            // actually pointed (`Systems/Flights/Roll.cs`)
+            Systems.Flights.Airflow.run,
+            Systems.Flights.Roll.run, Systems.Flights.AoA.run,
             Systems.Flights.Lift.run, Systems.Flights.Drag.run,
             Systems.Flights.Thrust.run, Systems.Flights.Gravity.run,
             // the motor that never goes out (`Systems/Flights/Drone.cs`)
@@ -564,6 +568,15 @@ public sealed class World
             {
                 e.fv("orbit").set3(pid, orbit.Value);
                 e.fv("orbit_act").set3(pid, orbit.Value);
+            }
+            // a round with an aileron leaves the tube with its wing level and its nose
+            // on the launch velocity.  From here on its attitude is its own state: the
+            // guidance says where the lift is wanted and the ailerons take it there
+            // (`Systems/Flights/Roll.cs`)
+            if (comps.Contains("att"))
+            {
+                var att = e.row_f(pid, "att", out int arow);
+                Quat.look(vel.len > 1e-6f ? vel.unit : Quat.FWD, Quat.UP).store(att, arow);
             }
             if (pooled)
             {

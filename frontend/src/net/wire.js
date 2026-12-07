@@ -12,7 +12,11 @@ export const MAGIC_PING = 0x4d454350;  // "MECP": the clock block alone, no rows
 export const FX_STRIDE = 24;           // kind, wid, id, x, y, z, r, flags (+1 pad)
 export const CLOCK = 16;               // magic, tick, echo, tps, loss - both frames
 export const HEADER = 32;              // clock + eight u16 counts
-export const PROJ_STRIDE = 32;
+// a round: id, kind, wid, faction, the shared bit, x, y, z, vx, vy, vz, and one byte
+// of bank - a signed 1.4 deg step, which is what a rolling airframe needs to be drawn
+// and is all the loitering munition has to say about its attitude
+export const PROJ_STRIDE = 33;
+export const BANK_STEPS = Math.PI / 128;
 export const SMOKE_STRIDE = 33;      // one byte of canister flag behind the floats
 export const CONTACT_STRIDE = 6;       // minimap point: x, z, faction, etype
 export const CONTACT_QUANT = 8;        // metres per unit of the u16

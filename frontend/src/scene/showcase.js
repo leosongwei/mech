@@ -20,6 +20,7 @@
 //   g.show({ round: 'loiter' })                            a loitering munition
 //   g.show({ round: 'saclos', yaw: 0, x, y, z })           any round, by weapon key
 //   g.show({ hull: 'mech', weapon: ['ac30', 'loiter'] })   a hull, by unit key
+//   g.show({ round: 'loiter', roll: 0.6 })                 ... banked 34 degrees
 //   g.show({ hull: 'apc', pitch: 0.2 })
 //   g.show()        what is on show, with every piece's settled place
 //   g.show(null)    take it all away
@@ -63,11 +64,15 @@ export function showcase(app, spec) {
     const kind = ROUND_KIND[wd.kind];
     if (kind === undefined) throw new Error(`show: "${wd.key}" is a ${wd.kind} round, which has no model`);
     const d = dirFrom(at.yaw, at.pitch);
+    // `roll` is the bank the model is hung at: a round that flies leans, so the same
+    // number that comes off the wire can be posed here to look at it
     box.projectiles.push({
       id, kind, wid: wd.wid, x: at.x, y: at.y, z: at.z,
       vx: d[0] * SPEED, vy: d[1] * SPEED, vz: d[2] * SPEED,
+      roll: spec.roll === undefined ? 0 : spec.roll,
     });
     piece.round = wd.key;
+    if (spec.roll !== undefined) piece.roll = spec.roll;
   } else if (spec.hull !== undefined) {
     // a hull: the unit table's type picks the model, `weapon` what hangs on its arms
     const ud = unitDef(app, spec.hull);

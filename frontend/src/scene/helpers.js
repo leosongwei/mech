@@ -20,12 +20,12 @@ export const SIGHT_Z = -0.62;
 
 export const FORWARD = -Math.PI / 2;   // rotates a Y-axis primitive onto +X
 
-export function at(b, mesh, e, yaw, pitch, ox, oy, oz, sx, sy, sz, col, alpha) {
+export function at(b, mesh, e, yaw, pitch, ox, oy, oz, sx, sy, sz, col, alpha, roll) {
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const x = e.x + (-s) * ox + c * oz;
   const z = e.z + c * ox + s * oz;
   b.put(mesh, x, e.y + oy, z, yaw, pitch, sx, sy, sz,
-    col[0], col[1], col[2], alpha === undefined ? 1 : alpha);
+    col[0], col[1], col[2], alpha === undefined ? 1 : alpha, roll);
 }
 
 // A piece on a post of its own: the post's place comes from one yaw (the hull's, or

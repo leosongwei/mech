@@ -44,7 +44,7 @@ public static partial class Flights
     /// it is rebuilt against, and the demand it is rolled onto.  A rocket, a beam rider
     /// and a top attack own no such column and are out of this pass by construction.
     /// </summary>
-    public sealed class AttitudeColumns : Columns<int>
+    public sealed class AttitudeColumns : Columns<AttitudeRow>
     {
         public float[] att = null!, vhat = null!, adir = null!;
         public float[] hit_t = null!;
@@ -61,7 +61,44 @@ public static partial class Flights
             hit_t = g.f("first_hit_t");
         }
 
-        public override int row(int i) => i;
+        public override AttitudeRow row(int i) => new AttitudeRow(this, i);
+    }
+
+    /// <summary>One rolling round: which columns, which row.  Field-free like every
+    /// other row (`Ecs/Columns.cs`): `r.att` is the buffer element itself, so a
+    /// bank written back lands in the archetype with no write-back step.</summary>
+    public readonly struct AttitudeRow : IRow<AttitudeColumns>
+    {
+        private readonly AttitudeColumns _c;
+        public readonly int i;
+
+        public AttitudeRow(AttitudeColumns c, int i) { _c = c; this.i = i; }
+
+        public AttitudeColumns columns => _c;
+        public int index => i;
+        public int eid => _c.ids[i];
+
+        public Quat att
+        {
+            get => Quat.at(_c.att, i);
+            set => value.store(_c.att, i);
+        }
+
+        public Vec3 vhat =>
+            new(_c.vhat[i * 3], _c.vhat[i * 3 + 1], _c.vhat[i * 3 + 2]);
+
+        public Vec3 adir
+        {
+            get => new(_c.adir[i * 3], _c.adir[i * 3 + 1], _c.adir[i * 3 + 2]);
+            set
+            {
+                _c.adir[i * 3] = value.x;
+                _c.adir[i * 3 + 1] = value.y;
+                _c.adir[i * 3 + 2] = value.z;
+            }
+        }
+
+        public ref float hit_t => ref _c.hit_t[i];
     }
 
     /// <summary>The bank an attitude is wearing, in radians about the flight path and
@@ -83,17 +120,16 @@ public static partial class Flights
             foreach (var g in world.ecs.groups(AttitudeColumns.names))
             {
                 var c = new AttitudeColumns(g);
-                for (int i = 0; i < c.n; i++)
+                foreach (var r in c)
                 {
-                    if (!flying(c.hit_t[i])) continue;
-                    var vhat = v3(c.vhat, i);
+                    if (!flying(r.hit_t)) continue;
+                    var vhat = r.vhat;
 
                     // The wing flies on the path.  The stored attitude's nose is its
                     // own from a tick ago, and the path has turned since: the shortest
                     // rotation onto it removes that difference and leaves the bank
                     // exactly as the ailerons left it.
-                    var q = Quat.at(c.att, i);
-                    q = (Quat.between(q.rotate(Quat.FWD), vhat) * q).unit;
+                    var q = (Quat.between(r.att.rotate(Quat.FWD), vhat) * r.att).unit;
                     var up = q.rotate(Quat.UP);
                     up = (up - vhat * up.dot(vhat)).unit;
                     if (up.len2 < 1e-6f) up = Quat.look(vhat, Quat.UP).rotate(Quat.UP);
@@ -102,19 +138,19 @@ public static partial class Flights
                     // when the wing already points at the demand, and +-pi when it
                     // points away from it.  A demand of zero - a round told nothing, or
                     // one whose law asked for nothing at all - holds the bank it has.
-                    var want = v3(c.adir, i);
+                    var want = r.adir;
                     float bank = want.len2 > 1e-9f
                         ? MathF.Atan2(want.dot(vhat.cross(up)), want.dot(up))
                         : 0f;
                     float step = MathUtil.clamp(K_BANK * bank, -Defs.DRONE_ROLL_RATE,
                                                 Defs.DRONE_ROLL_RATE) * dt;
                     q = (Quat.axis_angle(vhat, step) * q).unit;
-                    q.store(c.att, i);
+                    r.att = q;
 
                     // what the wing is pointing at now: the direction this tick's lift
                     // pulls in, and - with `a_want` beside it - the whole of the
                     // demand the airframe's later stages see
-                    set3(c.adir, i, q.rotate(Quat.UP));
+                    r.adir = q.rotate(Quat.UP);
                 }
             }
         }

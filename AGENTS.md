@@ -118,6 +118,7 @@ mkdir -p /tmp/tmux-$(id -u) && chmod 700 /tmp/tmux-$(id -u)
 | `--check airframe` | 七个气动 stage 与火控的 `Flight.slide` 逐 tick 同不同解 |
 | `--check aero` | 巡飞弹的机体气动：配平、模态时间常数、舵面权限与三行飞控实测 |
 | `--check fcs` | AI 乘员与玩家在相同场景下的对照，另含 chassis/pull/smoke/arsenal 场景 |
+| `--check hold` | 帧钟：hold 的进入、出口与 patience 放行，六种线路逐 tick |
 | `--check drive` | 机甲推力模型与其自身代数解的对照 |
 | `--check terrain` | 面片坡度、兵线可通行性、采样开销 |
 | `--check nav` | 导航网格：区域、剖面、长距离规划、兵线 |

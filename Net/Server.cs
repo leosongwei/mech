@@ -64,14 +64,17 @@ public sealed class Client
     // is above the *floor* of the same measurement on his own path - a player
     // 200 ms away on a clean line is not congested, the same player with 400 ms
     // of queue in front of him is.  `floor` falls instantly and rises slowly,
-    // so it tracks the path and forgets a bad minute.
+    // so it tracks the path and forgets a bad minute.  That measurement needs a
+    // report to be about, and the report is his own `st`: a pilot who has
+    // stopped talking is held on the silence, and a hold that outlasts the
+    // patience drops the report rather than the pilot.
     public int ack = -1;            // newest tick this pilot has *seen* (`st`)
     public int echo = -1;           // the ack to send back on the next frame
     public bool held;               // congested: clock blocks only
     public int holds;               // clock blocks sent while held
     public int behind;              // ticks between his newest seen frame and now
     public float floor_ms = 1e9f;   // the best `behind` this path has shown, ms
-    public int held_ticks;          // how long he has been held, for the escape hatch
+    public int held_ticks;          // how long he has been held: the floor's rise, the patience
     public long heard;              // Stopwatch timestamp of his last message
     public int due;                 // snapshots this second should have gone out
     public int skipped;             // ... and did not (held)
@@ -85,7 +88,7 @@ public sealed class Client
     public const float HOLD_PCT = 0.75f;        // ... and three quarters above their own floor
     public const float FLOOR_RISE_MS_S = 2f;    // how fast the floor forgets a bad path
     public const float FLOOR_RISE_HELD_MS_S = 20f;  // ... and how fast it lets a held one out
-    public const float HELD_PATIENCE_S = 10f;   // memory of a path change takes this long
+    public const float HELD_PATIENCE_S = 10f;   // a hold older than this is let out
     public const float MAX_FLOOR_MS = 2000f;    // no path we serve is slower than this
     public const double HEARTBEAT_TIMEOUT = 0.4; // s of silence = congested
     public const int WINDOW = (int)TARGET_HZ;    // ticks in the loss window (1 s)
@@ -100,10 +103,28 @@ public sealed class Client
         {
             // he has not reported a tick yet, so there is no *distance* to judge
             // - only silence can hold him, and a client that never reports one
-            // (an old client, `st` absent) is never held while it talks
+            // (an old client, `st` absent) is never held while it talks.  The
+            // silence still has a clock: one picture per patience, so a link
+            // that has stopped talking under a live socket is not frozen for
+            // good either.
             behind = 0;
-            held = silent > HEARTBEAT_TIMEOUT;
-            held_ticks = 0;
+            if (!held)
+            {
+                held = silent > HEARTBEAT_TIMEOUT;
+                held_ticks = 0;
+                if (held)
+                    log.LogDebug($"pid {pid} held: no report to read, silent {silent:0.00}s");
+            }
+            else if (silent <= HEARTBEAT_TIMEOUT)
+            {
+                resume("(talking again, nothing to judge by)");
+            }
+            else
+            {
+                held_ticks += 1;
+                if (held_ticks > (int)(HELD_PATIENCE_S * TARGET_HZ) && q.Reader.Count == 0)
+                    resume("(silent for the patience: one picture out)");
+            }
             return;
         }
         behind = tick - ack;
@@ -119,7 +140,8 @@ public sealed class Client
         if (floor_ms < 0f) floor_ms = 0f;
         float slack = MathF.Max(HOLD_SLACK_MS, floor_ms * HOLD_PCT);
         float extra = behind_ms - floor_ms;
-        if (!held && (silent > HEARTBEAT_TIMEOUT || extra >= slack))
+        bool quiet = silent > HEARTBEAT_TIMEOUT;
+        if (!held && (quiet || extra >= slack))
         {
             held = true;
             held_ticks = 0;
@@ -129,14 +151,42 @@ public sealed class Client
         else if (held)
         {
             held_ticks += 1;
-            if (extra <= slack / 2 && q.Reader.Count == 0)
+            // The exit reads the same two kinds of evidence the entry did.  He is
+            // talking, so `st` is a fresh report of what he has seen, and that
+            // report sits inside the slack with nothing queued behind the
+            // picture: he has caught up.
+            bool talking = !quiet && extra <= slack / 2 && q.Reader.Count == 0;
+            bool spent = held_ticks > (int)(HELD_PATIENCE_S * TARGET_HZ)
+                         && q.Reader.Count == 0;
+            if (talking)
             {
-                held = false;
-                held_ticks = 0;
-                log.LogDebug($"pid {pid} resumed after {holds} clock blocks "
-                             + $"({behind_ms:0} ms behind, floor {floor_ms:0})");
+                resume($"({behind_ms:0} ms behind, floor {floor_ms:0})");
+            }
+            else if (spent)
+            {
+                // A hold rests on the report in `st`, and a hold this old rests
+                // on one this stale: `ack` is where he stopped talking, so the
+                // distance counts his silence, outruns any floor, and the exit
+                // test above can never come true again.  Forget the report -
+                // from here he is judged like a client that has never sent one,
+                // by silence alone - so a pilot whose input path died under a
+                // live socket gets his picture back.  The hole is what the next
+                // word he says is for.
+                ack = -1;
+                behind = 0;
+                floor_ms = MathF.Min(behind_ms, MAX_FLOOR_MS);
+                resume($"(report dropped: {behind_ms:0} ms behind)");
             }
         }
+    }
+
+    /// <summary>Out of the hold: back to a snapshot every second tick, and the
+    /// patience counts from here again.</summary>
+    private void resume(string why)
+    {
+        held = false;
+        held_ticks = 0;
+        log.LogDebug($"pid {pid} resumed after {holds} clock blocks {why}");
     }
 
     /// <summary>Close the one-second loss window: what should have been sent
@@ -290,7 +340,7 @@ public static class Server
         Environment.GetEnvironmentVariable("MECH_PROF") == "1";
     private static string[] _sysNames = Array.Empty<string>();
     private static double[] _sysMs = Array.Empty<double>();
-    private static long[] _sysN;
+    private static long[] _sysN = Array.Empty<long>();
 
     /// <summary>Wrap every system with a timer, once, before the loop starts.</summary>
     private static void prof_wrap()

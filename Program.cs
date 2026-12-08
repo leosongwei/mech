@@ -45,7 +45,7 @@ for (int k = 0; k < args.Length; k++)
             break;
         default:
             Console.Error.WriteLine($"mech: unknown argument '{args[k]}'" +
-                                    " (usage: --host H --port N [--range] | --check terrain|nav|drive|stuck|supply|beam|airframe|aero|drone|battle|range|hit|intercept|diag|net|tiers|fcs|gaze|datalink [--minutes N])");
+                                    " (usage: --host H --port N [--range] | --check terrain|nav|drive|stuck|supply|beam|airframe|aero|drone|battle|range|hit|intercept|diag|net|tiers|fcs|gaze|datalink|hold [--minutes N])");
             return 1;
     }
 }
@@ -72,6 +72,7 @@ if (check is not null)
         "fcs" => Mech.Server.Harness.FcsCheck.run(),
         "gaze" => Mech.Server.Harness.GazeCheck.run(),
         "datalink" => Mech.Server.Harness.DatalinkCheck.run(),
+        "hold" => Mech.Server.Harness.HoldCheck.run(),
         "diag" => Mech.Server.Harness.Check.diag(minutes),
         "stuck" => Mech.Server.Harness.StuckCheck.run(minutes),
         "supply" => Mech.Server.Harness.SupplyCheck.run(),

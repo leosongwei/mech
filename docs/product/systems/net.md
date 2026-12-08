@@ -3,7 +3,7 @@
 > **读者**：机制维护者 / 外部集成
 > **一句话**：服务端每 tick 发什么、一位飞行员到底收到多少字节、链子堵了的时候怎么判断"堵"而不是"远"，以及小地图为什么不走快照。
 > **数值出处**：`Net/Netcode.cs`（`ROWS` / `ROW_*` / `TIER_*` / `CONTACT_*` / `FX_STRIDE` / `CLOCK` / `HEADER` / `snapshot_bytes` / `contacts_bytes` / `meta_payload` / `hearable`）、`Net/Server.cs`（`SNAP_EVERY` / `META_EVERY` / `IDLE_SLEEP_MS` / `Client.observe` / `game_loop`）、`Systems/Datalink.cs`、客户端 `frontend/src/net/*.js` 与 `core/config.js`（`TICK_HZ` / `SNAP_HZ`）
-> **核对**：1.51.0 / 2026-12-08
+> **核对**：1.53.1 / 2026-12-08
 
 ## 1. 规则
 
@@ -98,11 +98,21 @@ behind_ms = (tick - ack) × 1000/30
 floor_ms  ← 立刻取更小的样本，每秒只涨 2 ms（被 held 超过 10 s 后涨 20 ms/s），上限 2 s
 slack     = max(200 ms, floor_ms × 0.75)
 held      = 沉默 > 0.4 s  或  behind_ms - floor_ms >= slack
-resumed   = behind_ms - floor_ms <= slack/2  且  发送队列已空
+resumed   = 沉默 <= 0.4 s 且 behind_ms - floor_ms <= slack/2 且 发送队列已空
+放行      = 被 held 超过 10 s 且发送队列已空：丢掉过期的 ack，出一帧，他重新从
+            "没报过 ack"算起
 ```
 
 被 held 的飞行员**只收到时钟块**，快照、fx、meta 一概不构建。降低帧率救不了一条堵住的
 管子：排队里的每一帧都要先爬过去，画面才动。
+
+`ack` 是**他自己的报告**：背景标签页、被卡住的主线程、一场长任务都会让 `st` 停下，此时
+`behind_ms` 量的是他的沉默而不是他的排队，会一路长到几十秒，而地板最多长到 2 s——这个差值
+永远追不上。所以 hold 有第二条出口：**一次 hold 超过 10 s，就把那份过期的报告丢掉**
+（`ack` 回到负值），他此后与一个"从没报过 tick"的客户端同等对待，只由沉默判定，直到他
+开口说出下一个 `st`。没有 ack 的客户端同样有这条出口，被 held 满 10 s 放行一帧、再 held，
+即每 10 s 一帧（0.1 Hz）的画面，而不是永远冻住。**队列里还有帧时两条出口都不开**：那是真凭实据，
+hold 正当，等它排空。
 
 ### 1.5 空服暂停
 
@@ -193,6 +203,8 @@ HEADER 里的八项计数：5 个单位类 + 弹丸 + 烟 + 小地图行数
 * **ack 早于连接不算距离**：一条 `st` 报得比 `born_tick` 还早的读数被丢弃——新客户端在
   tick 4000 时报 `st: 0` 会凭空塞进 133 s 的"队列"。没报过 ack 的客户端同样不判距离，
   只有沉默能 hold 它。
+* **hold 一定自己结束**：两条出口都以"发送队列已空"为前提——说话且追上了，或者被 hold
+  满 10 s 而丢掉那份过期的 ack。真堵住的管子排不空，因此不会被这两条放行。
 * **`loss` 的窗口是一秒**：`WINDOW` = 30 tick 闭合一次，`skipped/due`；被 held 的一秒
   因此读 100 %。
 * **HUD 的橙字判据是"没有快照"**：`net.held` 是"超过 4 tick 没有快照"（快照本来每 2
@@ -216,6 +228,9 @@ HEADER 里的八项计数：5 个单位类 + 弹丸 + 烟 + 小地图行数
   233 ms 与 666 ms 单向延迟都读到"堵"，画面无故掉成时钟块。
 * **floor 会退让**：一直涨的上限会把真正的路径变慢当成一次坏样本；被 hold 超过 10 s 之后
   涨幅从 2 ms/s 提到 20 ms/s，一条真的变慢的路会自己走出来。
+* **过期的报告不如没有报告**：hold 的判据是"他报的 tick 有多旧"，而报告停下了就不再是
+  距离、只是他的沉默时长；这种读数既没有上限、也没有地板追得上的可能。丢掉它之后，剩下的
+  只有一条能取证的事实——他还在不在说话——所以出口也必须建立在这同一件事上。
 
 ## 5. 实测
 
@@ -223,7 +238,20 @@ HEADER 里的八项计数：5 个单位类 + 弹丸 + 烟 + 小地图行数
 ./dotnet.sh run -- --check net --minutes 30 --from 8   # 一位飞行员的下载，按分钟
 ./dotnet.sh run -- --check tiers --minutes 8           # 在同一场战斗上给另一张分层表定价
 ./dotnet.sh run -- --check datalink                    # 阵营过滤、contacts 与两个能力位
+./dotnet.sh run -- --check hold                        # 帧钟：何时被 held、凭什么放行
 ```
+
+`--check hold` 是 §1.4 逐行的定点验收：不带 socket、不看墙钟，直接驱动 `Client.observe`，
+一跑覆盖六种线路。
+
+| 行 | 线路 | 读数（1.53.1） |
+| --- | --- | --- |
+| `clean` | 说话，ack 落后 1 tick，30 s | held 0 tick |
+| `far` | 说话，ack 落后 20 tick（666 ms），30 s | held 0 tick |
+| `quiet-6s` | 10 s 说话 → 6 s 沉默 → 再说话 | 沉默期间 held 180 tick，复语的第一个 tick 放行 |
+| `quiet-60s` | 沉默 60 s，ack 停在 100（输入路径断在活着的 socket 下）| 5 帧，每 10 s 一帧 |
+| `stale-st` | 说话但不再报 `st`（老客户端），60 s | held 301 tick 后放行一次，此后不再 hold |
+| `jam` | 说话，但下行堵死：ack 冻结且队列里 24 帧 | held 全程，永不放行 |
 
 | 读数（`--check net`，分钟 8–15 的平均） | 值 |
 | --- | --- |
@@ -240,7 +268,9 @@ HEADER 里的八项计数：5 个单位类 + 弹丸 + 烟 + 小地图行数
 都是 15 快照/s、零 hold；ack 冻结 → 一个 tick 后 `held: 267 ms behind (floor 34, slack
 200)`，随后 30 帧/s 的时钟块与 `loss 100.00 %`；3 s 的队列 → `held: 533 ms behind`，
 队列排空后 `resumed after 45 clock blocks`。回环上的 RTT 样本 21.6 ms 平均，减半 tick
-之后与 16.7 ms 的真实等待对齐（减一整 tick 的旧版在快链路上永远读 0）。
+之后与 16.7 ms 的真实等待对齐（减一整 tick 的旧版在快链路上永远读 0）。ack 冻结超过
+10 s 的那一次（1.53.1 之前它会一直冻着）读到 `resumed after 300 clock blocks (report
+dropped: …)`，此后每 10 s 一份画面（0.1 Hz），而不是永远冻着。
 
 ## 6. 相关页
 

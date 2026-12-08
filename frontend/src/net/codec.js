@@ -33,14 +33,8 @@ export const ROUND = [
 
 export const ROUND_COLS = 2;
 
-// A row's values, in the shape the table above addresses them: a scalar per
-// integer field, an array per vector field.  This object *is* the baseline.
-export function newValues() {
-  return {
-    kind: 0, wid: 0, faction: 0, flags: 0, bank: 0,
-    pos: new Float32Array(3), vel: new Float32Array(3),
-  };
-}
+// The holder's shape is the table's (`rows.newValues`): one number per single
+// field - integer or float - and an array per repeated one.
 
 // Read one row's fields into `v` (the id has already been read), over or onto
 // whatever `v` held.  Returns the offset of the next row.
@@ -58,29 +52,39 @@ export function readFields(dv, off, fields, scales, v, key) {
     const f = fields[i];
     if (f[1] !== 'f32') { at = _raw(dv, at, f, v); continue; }
     const s = scales[f[3]];
-    const out = v[f[0]];
-    for (let k = 0; k < f[2]; k++, at++) {
-      out[k] = Math.fround(dv.getInt8(at) * s) + out[k];
+    const n = f[2] || 1;
+    for (let k = 0; k < n; k++, at++) {
+      // the server's own arithmetic: the multiply rounds to float32, then the add,
+      // so both sides hold the same number for as long as the connection lives
+      const next = Math.fround(Math.fround(dv.getInt8(at) * s) + _at(v, f[0], k, n));
+      _set(v, f[0], k, n, next);
     }
   }
   return at;
 }
 
+// One field element, however many of it the table declares: a single float or
+// integer is one number, a repeated one is an element of its array.  A Float32Array
+// rounds on store, so a vector's element lands on the same float32 a scalar does.
+function _at(v, name, k, n) {
+  return n === 1 ? v[name] : v[name][k];
+}
+
+function _set(v, name, k, n, x) {
+  if (n === 1) v[name] = x; else v[name][k] = x;
+}
+
 function _raw(dv, at, f, v) {
   const n = f[2] || 1;
   const t = f[1];
-  if (t === 'f32') {
-    const out = v[f[0]];
-    for (let k = 0; k < n; k++, at += 4) out[k] = dv.getFloat32(at, true);
-    return at;
-  }
   for (let k = 0; k < n; k++) {
-    const x = t === 'u8' ? dv.getUint8(at)
-      : t === 'i8' ? dv.getInt8(at)
-        : t === 'u16' ? dv.getUint16(at, true)
-          : dv.getUint32(at, true);
-    at += SIZE[t];
-    if (n === 1) v[f[0]] = x; else v[f[0]][k] = x;
+    let x;
+    if (t === 'f32') { x = dv.getFloat32(at, true); at += 4; }
+    else if (t === 'u8') { x = dv.getUint8(at); at += 1; }
+    else if (t === 'i8') { x = dv.getInt8(at); at += 1; }
+    else if (t === 'u16') { x = dv.getUint16(at, true); at += 2; }
+    else { x = dv.getUint32(at, true); at += 4; }
+    _set(v, f[0], k, n, x);
   }
   return at;
 }

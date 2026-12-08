@@ -6,6 +6,13 @@
 // ground track: `at` only lays an offset out in the yaw plane, so a climbing
 // rocket would keep its nose and its flame in the air where a level one has
 // them and the pieces would come apart.
+//
+// Where the row is and which way it faces is the net layer's answer, not this
+// one's: a round between two 15 Hz samples is drawn carried forward along its own
+// velocity, and its attitude is a quaternion slerped across the same interval,
+// handed over as the three angles the renderer takes (`net/rounds.js`).  This file
+// draws the round at `p.x, p.y, p.z` facing `p.yaw, p.pitch, p.roll` and asks
+// nothing about how they were arrived at.
 
 import { PRIM } from '../render/primitives.js';
 import { FORWARD, at } from './helpers.js';
@@ -23,8 +30,8 @@ export function projectile(b, p, ctx) {
   const col = wd ? wd.color : [1, 0.8, 0.3];
   const speed = Math.hypot(p.vx, p.vy, p.vz);
   if (speed < 1e-3) return;
-  const yaw = Math.atan2(p.vz, p.vx);
-  const pitch = Math.asin(Math.max(-1, Math.min(1, p.vy / speed)));
+  const yaw = p.yaw;
+  const pitch = p.pitch;
   const fake = { x: p.x, y: p.y, z: p.z };
   if (p.kind === 0) {
     // tracer: a flat-shaded four-sided pyramid stretched along the flight

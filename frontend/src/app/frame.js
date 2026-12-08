@@ -58,7 +58,7 @@ function readInput(app) {
 }
 
 function netIn(app) {
-  app.net.interpolate(1 - Math.exp(-ctx.dt * 14));
+  app.net.interpolate(1 - Math.exp(-ctx.dt * 14), ctx.dt);
   // `lastSnap` is the tick of the newest absorbed snapshot, so a change is one
   // arriving: the interval between two of them is the wire's, and a gap that keeps
   // growing while the frame time stays flat is the server not sending rather than

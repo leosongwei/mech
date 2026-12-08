@@ -90,18 +90,22 @@ test('row widths stay fixed and entity link follows the init capability', () => 
 });
 
 test('a round\'s bank arrives as a signed byte of 1.4 degrees', () => {
+  // a round is drawn facing the track its own velocity gives, leaning the bank the
+  // byte carries (`net/rounds.js`), so a row needs a velocity to have an attitude
   const frame = snapshot({
     projectiles: [
-      { id: 30, kind: 4, roll: 51 },      // a wing 64 deg over
-      { id: 31, kind: 4, roll: -32 },     // and one 45 deg the other way
-      { id: 32, kind: 1, roll: 0 },       // a rocket has no aileron to lean with
+      { id: 30, kind: 4, roll: 51, vx: 300 },   // a wing 64 deg over
+      { id: 31, kind: 4, roll: -32, vx: 300 },  // and one 45 deg the other way
+      { id: 32, kind: 1, roll: 0, vx: 300 },    // a rocket has no aileron to lean with
     ],
   });
   const view = new View();
   view.absorb(frame);
   const [hot, cold, rocket] = view.projectiles;
-  assert.equal(hot.roll, 51 * BANK_STEPS);
-  assert.equal(cold.roll, -32 * BANK_STEPS);
+  // the byte is a step of the bank, and the bank is read back off the drawn
+  // attitude, so the two agree to well inside a step (1.4 deg)
+  assert.ok(Math.abs(hot.roll - 51 * BANK_STEPS) < 1e-4, `bank ${hot.roll}`);
+  assert.ok(Math.abs(cold.roll - (-32 * BANK_STEPS)) < 1e-4, `bank ${cold.roll}`);
   assert.ok(Math.abs(hot.roll - 72 * Math.PI / 180) < 0.02, `bank ${hot.roll}`);
   assert.equal(rocket.roll, 0);
 });

@@ -13,20 +13,24 @@
 //   * every round is pulled back toward the point it was told (`PULL` of the error per
 //     sweep), so a spread never drifts: the swarm is elastic, not random;
 //   * every pair closer than `SPACE` is pushed apart by the overlap it has left (`PUSH`
-//     of it per sweep).  `SPACE` is 2.4 loiter radii, so two neighbouring circles overlap
-//     by a fifth of their width at most and their scan annuli interlock instead of
-//     coinciding;
+//     of it per sweep).  `SPACE` is four fifths of a loiter radius, so two neighbouring
+//     circles overlap by three fifths of their width: the flight sweeps one belt of ground
+//     from several rings at once, which is what a swarm over a town is for;
 //   * the answer never strays further than `MAX_OFFSET` from the told point, so a round
 //     cannot be shoved off the ground it was sent to watch;
 //   * the centre moves at most `SLEW` per tick.  A round cruises at 41.7 m/s; a centre
 //     that jumped would leave its round chasing a point it can never reach.
 //
-// The sweeps are Jacobi - each one reads the centres the previous one produced, so the
-// answer does not depend on the order the rounds were visited in - and the first reads
-// last tick's answer.  That warm start is what makes it *stable*: adding a round moves its
-// neighbours by a fraction of a space, removing one lets the hole close slowly, and a
-// flight that is already spread never re-shuffles itself.  Four sweeps a tick converge a
-// fresh launch inside a few seconds, and a settled one costs arithmetic and no motion.
+// One sweep a tick, and the iterations it does not do inside the tick it does in time: a
+// fresh launch is shoved apart over the next second or two instead of inside one tick, and
+// a settled flight costs arithmetic and no motion.  The tick is the iteration - the next
+// one is 33 ms away, which is sooner than any of this needs to be right - and what a sweep
+// writes is not the answer but the next answer's starting point.
+//
+// A sweep reads what the previous tick's sweep produced, and the first of a tick starts
+// from the centres the last tick ended on.  That warm start is what makes it *stable*:
+// adding a round moves its neighbours by a fraction of a space, removing one lets the hole
+// close slowly, and a flight that is already spread never re-shuffles itself.
 //
 // Exact symmetry is broken on purpose: rounds told to circle the same coordinate have no
 // direction to separate along, so the first push between two coincident centres is the
@@ -36,9 +40,12 @@ namespace Mech.Server.Systems;
 
 public static class Spacing
 {
-    /// <summary>How far apart two loiter centres want to be: 2.4 loiter radii, i.e. two
-    /// circles that overlap by a fifth at most.</summary>
-    public const float SPACE = 2.4f * Defs.DRONE_ORBIT_R;
+    /// <summary>How far apart two loiter centres want to be: four fifths of a loiter
+    /// radius, so two neighbouring circles overlap by three fifths of their width.  A
+    /// flight is a dense belt of eyes over one piece of ground, not a ring of separate
+    /// patrol stations - the rings interlock, and the ground between two centres is swept
+    /// from both sides.</summary>
+    public const float SPACE = 0.8f * Defs.DRONE_ORBIT_R;
 
     /// <summary>Pull toward the told point, as a fraction of the error per sweep.  Weak on
     /// purpose: what holds the swarm at `SPACE` is the push, and a pull strong enough to
@@ -55,9 +62,6 @@ public static class Spacing
     /// <summary>How far a centre may move in one tick, in metres: just under the round's
     /// own 41.7 m/s cruise, so a centre is always reachable by the round flying at it.</summary>
     public const float SLEW = 1.3f;
-
-    /// <summary>Sweeps per tick.</summary>
-    public const int SWEEPS = 4;
 
     /// <summary>How close to the map's edge a centre may sit: two loiter radii, so the
     /// whole circle it flies stays on the ground with a turn's worth of slack.  A round
@@ -118,18 +122,18 @@ public static class Spacing
         _next.AddRange(_act);
     }
 
+    /// <summary>One sweep: every pair takes a quarter of what it overlaps off each other,
+    /// then every centre is drawn a hundredth of its way home.  What comes out is this
+    /// tick's answer, and the next tick starts from it.</summary>
     private static void _spread()
     {
-        for (int s = 0; s < SWEEPS; s++)
+        for (int i = 0; i < _ids.Count; i++) _next[i] = _act[i];
+        for (int i = 0; i < _ids.Count; i++)
         {
-            for (int i = 0; i < _ids.Count; i++) _next[i] = _act[i];
-            for (int i = 0; i < _ids.Count; i++)
-            {
-                for (int j = i + 1; j < _ids.Count; j++) _separate(i, j);
-                _home(i);
-            }
-            for (int i = 0; i < _ids.Count; i++) _act[i] = _next[i];
+            for (int j = i + 1; j < _ids.Count; j++) _separate(i, j);
+            _home(i);
         }
+        for (int i = 0; i < _ids.Count; i++) _act[i] = _next[i];
     }
 
     /// <summary>Two centres closer than `SPACE` split what they overlap by: each takes

@@ -116,6 +116,7 @@ mkdir -p /tmp/tmux-$(id -u) && chmod 700 /tmp/tmux-$(id -u)
 | `--check intercept` | 全部导弹对防御哨站 |
 | `--check beam` | 驾束弹：命中、掩体、被切断的激光 |
 | `--check airframe` | 七个气动 stage 与火控的 `Flight.slide` 逐 tick 同不同解 |
+| `--check aero` | 巡飞弹的机体气动：配平、模态时间常数、舵面权限与三行飞控实测 |
 | `--check fcs` | AI 乘员与玩家在相同场景下的对照，另含 chassis/pull/smoke/arsenal 场景 |
 | `--check drive` | 机甲推力模型与其自身代数解的对照 |
 | `--check terrain` | 面片坡度、兵线可通行性、采样开销 |
@@ -139,6 +140,8 @@ mkdir -p /tmp/tmux-$(id -u) && chmod 700 /tmp/tmux-$(id -u)
 ### 日志
 
 `MECH_LOG_LEVEL` 设定日志详细程度（默认 `INFO`，按需 `DEBUG`）。
+`MECH_PROF=1` 让 `Perf stats` 每分钟多印一行按系统排名的 `cost ms/tick`（前八名）：tick 的总数
+说"慢了"，这一行说"慢在哪"。
 `MECH_DEBUG` 是另一回事：它是开发消息及设置菜单 DEBUG 区块的 websocket
 门控（`dev.sh` 始终设置它）。按每发弹体、每次命中、每次锁定或每 tick
 触发的日志行属于 DEBUG；INFO 是人读的两行：每条进入击杀流的击杀写一行（句式与
@@ -157,7 +160,7 @@ dev.sh  dotnet.sh  run_tests.sh  MechServer.csproj（<Version>）  Program.cs（
 Ecs/        Ecs.cs（原型存储）      Components.cs（全部组件）
 Core/       Defs.cs（类型、武器、常量）   World.cs（玩家、tick、生成）
             Terrain.cs（高度场、道路、墙体、城镇）   Nav.cs  Grid.cs  Rng.cs
-            FireControl.cs  Flight.cs  Ballistics.cs   Combat.cs  Shop.cs
+            FireControl.cs  Flight.cs  Aero.cs  Ballistics.cs   Combat.cs  Shop.cs
             SphereTable.cs  Profiler.cs  MathUtil.cs
 Net/        Netcode.cs（帧、快照、meta）   Server.cs（websocket + 主循环）
             KillStream.cs（独立线路上的击杀播报）
@@ -166,7 +169,7 @@ Systems/    每系统一个文件，`run(world, dt)`
   Movement/{Foot,Vehicle,Mech/{Steer,CrewDrive,Thrust,Slope,Drag,Ground},Support/{Drive,Integrate}}
   Sweep Beams FirstHit Impact Blasts Mortality Economy Debris Sight Smoke Seeker
   Sight/{Columns,Head,Scan,Slew,Link,Tags}   # 观瞄头：机组与制导弹药共用
-  Flights/{Flights,Columns,Expire,Airframe,Roll,Look,Saclos,Top,Drone,Ballistic}
+  Flights/{Flights,Columns,Expire,Airframe,Body,Look,Saclos,Top,Drone,Ballistic}
   AI/{Sense,Threats,Intercept,Engage*,Wander}  AI/Strategies/Raid
   AI/Support/{Tags,Crew,Policy,Engage,ThreatTable,Pipeline,WorkGate}
   AI/Tasks/{Tags,AiTaskQueue,AiTaskExecute,AiTaskFront,AiTaskRaid}
@@ -174,7 +177,7 @@ Systems/    每系统一个文件，`run(world, dt)`
   AI/Behaviors/{AiObserve,AiMove,AiLane,AiFire,AiDisperse,AiManeuver}
   Support/KillFeed.cs          # 击杀的一行——谁以何种武器从多远击杀了谁（HUD 与终端同句）
 Modes/      Mode.cs  Modes.cs  Battle/（Waves）  Range/
-Harness/    Check BeamCheck AirframeCheck InterceptCheck FcsCheck NetCheck Tiers StuckCheck
+Harness/    Check BeamCheck AirframeCheck AeroCheck InterceptCheck FcsCheck NetCheck Tiers StuckCheck
             DriveCheck TerrainCheck NavCheck DroneCheck GazeCheck DatalinkCheck SupplyCheck
 tests/      cases/*.json  frontend/（node:test）  backend/（控制台运行器）  compare.mjs
 frontend/   src/{core,net,map,audio,render,scene,hud,fx,input,app}（四层，单向依赖）
@@ -196,7 +199,7 @@ unstick, movement,                  # 受困机体先被移离，随后各驾驶
 sweep.spheres, beams, expire,       # 本 tick 的命中球、激光、电池到期
 rounds' sight,                      # 弹的观瞄链：look(stare/search), slew.round, scan, seeker
 flight_ballistic/rocket/saclos/top, # 每种弹体一个飞行系统
-roll,                               # 副翼：把翼面滚到制导索要的方向（只有巡飞弹有姿态）
+body,                               # 巡飞弹：刚体 + 飞控 + 气动，一 tick 走四步
 first_hit_ground/structures/units/fuse,   # 各弹道段遇到的对象（仅记录）
 impact,                             # 该记录的唯一读者；在此终结弹体
 blasts, mortality, economy, debris, # 伤害链，按此顺序
@@ -226,7 +229,7 @@ tick 末尾落地，所以行集在一个 tick 内只长不缩。
 | `hp` | `Combat.apply`（及 `Shop` 的维修） | 任何系统均可读，但以其所在 tick 阶段为准 |
 | `should_be_deleted` | `ECS.mark_deleted` | 本 tick 已判死、行还在；`commit` 收走。读者照常结算它 |
 | `first_hit_record` | 各飞行系统（重新置位）与各碰撞系统（`if t < first_hit_t`） | 仅 `Impact` 读取 |
-| `att` | `Flights.Roll`（出管时由 `World.spawn_round` 初始化） | 巡飞弹的机体姿态四元数；快照把它读成一个字节的坡度角，其余弹种没有这一列 |
+| `attitude` / `body_rate` / `control` | `Body` 的刚体与飞控（出管时由 `World.spawn_round` 初始化姿态） | 巡飞弹的姿态、机体角速度与三片舵量；快照只把姿态读成一个字节的坡度角，其余弹种没有这些列 |
 | `ai_task_*` / `ai_q_*` | `Tasks/`（策略入队、`AiTaskQueue` 弹队、`AiTaskExecute` 推进、`AiSupply` 推进补给） | 机甲的任务与队列；决策全部在组件里，不按 eid 建表 |
 | `arr_*` | 驱动器（`Drive` 的到达记录），`AiNavigate` 读后清除 | 本 tick 真实走到的路点；跳过（`arr_skip`）不算到达 |
 | `ai_route_id` / `ai_route_seq` | `AiPlan` 写、`AiMove` 交付给 `nav_*` | 任务交出的路线及其代次；代次不符的规划与绕行一律丢弃 |

@@ -45,7 +45,7 @@ for (int k = 0; k < args.Length; k++)
             break;
         default:
             Console.Error.WriteLine($"mech: unknown argument '{args[k]}'" +
-                                    " (usage: --host H --port N [--range] | --check terrain|nav|drive|stuck|beam|airframe|battle|range|hit|intercept|diag|net|tiers|fcs|gaze|datalink [--minutes N])");
+                                    " (usage: --host H --port N [--range] | --check terrain|nav|drive|stuck|supply|beam|airframe|aero|drone|battle|range|hit|intercept|diag|net|tiers|fcs|gaze|datalink [--minutes N])");
             return 1;
     }
 }
@@ -77,12 +77,13 @@ if (check is not null)
         "supply" => Mech.Server.Harness.SupplyCheck.run(),
         "beam" => Mech.Server.Harness.BeamCheck.run(),
         "airframe" => Mech.Server.Harness.AirframeCheck.run(),
+        "aero" => Mech.Server.Harness.AeroCheck.run(),
         "drone" => Mech.Server.Harness.DroneCheck.run(),
         "hit" => Mech.Server.Harness.InterceptCheck.hits(),
         "intercept" => Mech.Server.Harness.InterceptCheck.run(Environment.GetEnvironmentVariable("MECH_IC_ONLY")),
         "net" => Mech.Server.Harness.NetCheck.bandwidth(minutes, fromMin),
         "tiers" => Mech.Server.Harness.Tiers.run(minutes, fromMin),
-        _ => fail($"mech: unknown check '{check}' (battle | range)"),
+        _ => fail($"mech: unknown check '{check}' (see the usage line above)"),
     };
 }
 if (range) Environment.SetEnvironmentVariable("MECH_RANGE", "1");

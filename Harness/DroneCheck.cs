@@ -329,7 +329,7 @@ public static class DroneCheck
     {
         var a = e.arch_of(round)!;
         int row = e.row_of(round);
-        var q = Quat.at(a.f("att"), row);
+        var q = Quat.at(a.f("attitude"), row);
         var (_, vel) = _state(e, round);
         return Flights.bank_of(q, vel.unit);
     }
@@ -1301,19 +1301,24 @@ public static class DroneCheck
     }
 
     /// <summary>The airframe's numbers where the design page derives them: level
-    /// flight at the cruise needs this CL, this CD and this much thrust.</summary>
+    /// flight at the cruise needs this angle of attack, this CD and this much throttle.
+    ///
+    /// The whole table - three speeds, the modes, the control authority - is
+    /// `--check aero`; this row is the one number the rest of this check's rows are read
+    /// against, so it stays here beside them.</summary>
     private static void _cruise()
     {
+        var def = Defs.MUNITION_AIRFRAME;
         float v = Defs.DRONE_CRUISE;
         float q = 0.5f * Flight.RHO * v * v;
-        float s = Flight.area(WD);
-        float cl = WD.mass * Flight.GRAVITY / (q * s);
-        float cd = WD.cd0 + WD.k_cl * cl * cl;
-        float need = q * s * cd / WD.mass;
-        float lift_max = Flights.lift_accel(WD, q, WD.cl_max);
-        Console.WriteLine($"cruise {v:0.0} m/s: CL {cl:0.00}, CD {cd:0.00}, "
-                          + $"thrust {need:0.0} m/s2 of {WD.thrust:0.0} "
-                          + $"(throttle {need / WD.thrust:0.00}), lift ceiling {lift_max:0.0} m/s2");
+        float cl = WD.mass * Flight.GRAVITY / (q * def.wing_area);
+        float cd = Aero.drag_coefficient(def, cl, 0f);
+        float need = q * def.wing_area * cd / WD.mass;
+        float ceiling = q * def.wing_area * def.lift_ceiling / WD.mass;
+        Console.WriteLine($"cruise {v:0.0} m/s: alpha {cl / def.lift_slope * 57.3f:0.0}°, "
+                          + $"CL {cl:0.000}, CD {cd:0.000}, thrust {need:0.00} m/s2 of "
+                          + $"{WD.thrust:0.00} (throttle {need / WD.thrust:0.00}), "
+                          + $"lift ceiling {ceiling:0.0} m/s2");
     }
 
     /// <summary>The warhead against the two hulls it hunts, and the rack's cadence.

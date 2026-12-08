@@ -279,6 +279,47 @@ public static class Check
         foreach (var eid in world.units())
             if (ee.has(eid, "ai_man_on") && ee.uv("ai_man_on")[eid] != 0) weaving++;
         Console.WriteLine($"  eyes: target={held} firing={armed} seeing={seeing} weaving={weaving}");
+        Console.WriteLine("  link: " + link(world));
+    }
+
+    /// <summary>What the side's own table has put on each contact, and what the rounds
+    /// it has in the air are doing with it.
+    ///
+    /// The question this answers is "how is the munition fleet spent": the assignment
+    /// caps a contact at `Targeting.PER_TARGET` rounds and gives the rest nothing to do,
+    /// so a side with fifty rounds in the air and two contacts it has seen has
+    /// forty-six of them searching.  A row of `0` is a contact nobody was sent after,
+    /// `2` is a contact at the cap, and `1` is the partial state that should be rare -
+    /// the greedy pass fills both slots in one tick whenever it fills any.
+    ///
+    /// Missiles are not counted as contacts: what a side sends munitions after is a
+    /// hull, and `LinkRow.is_hull` is what the assignment itself reads.</summary>
+    private static string link(World world)
+    {
+        var parts = new List<string>();
+        foreach (var (faction, name) in new[] { (Defs.FACTION_RED, "R"), (Defs.FACTION_BLUE, "B") })
+        {
+            int none = 0, one = 0, full = 0;
+            foreach (var row in Datalink.table(world, faction).rows.Values)
+            {
+                if (!row.is_hull) continue;
+                int n = row.drones.Count;
+                if (n == 0) none++;
+                else if (n >= Targeting.PER_TARGET) full++;
+                else one++;
+            }
+            parts.Add($"{name} 0/1/2={none}/{one}/{full}");
+        }
+        int flying = 0, searching = 0;
+        var e = world.ecs;
+        foreach (var eid in world.projectiles())
+        {
+            if (e.uv("proj_kind")[eid] != Defs.PROJ_DRONE) continue;
+            flying++;
+            if (e.iv("target")[eid] < 0) searching++;
+        }
+        parts.Add($"drones {flying} up, {flying - searching} on a hull, {searching} searching");
+        return string.Join(", ", parts);
     }
 
     /// <summary>What the mechs' missions are doing this tick, by kind and phase.

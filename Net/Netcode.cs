@@ -846,11 +846,11 @@ public static class Netcode
     /// `round` does for a float, so a value that lands on a .5 down the last
     /// digit rounds the same way on both servers.</summary>
     /// <summary>One round's bank in a signed byte, from its attitude and the direction
-    /// it is flying (`Systems/Flights/Roll.cs`).</summary>
+    /// it is flying (`Systems/Flights/Body.cs::bank_of`).</summary>
     private static byte _bank_byte(Archetype a, int r)
     {
         var vhat = new Vec3(_f(a, r, "vel", 0), _f(a, r, "vel", 1), _f(a, r, "vel", 2)).unit;
-        int steps = (int)MathF.Round(Flights.bank_of(Quat.at(a.f("att"), r), vhat)
+        int steps = (int)MathF.Round(Flights.bank_of(Quat.at(a.f("attitude"), r), vhat)
                                      * BANK_STEPS);
         return (byte)(sbyte)Math.Clamp(steps, -127, 127);
     }

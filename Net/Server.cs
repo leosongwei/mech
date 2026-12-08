@@ -270,6 +270,72 @@ public static class Server
     public static float TPS = 30f;
     public static int TPS_X100 = 3000;
 
+    /// <summary>This minute's tick overruns: how many ticks took longer than the
+    /// 1/30 s they had, and the longest one.  `TPS` is a one-second average and hides
+    /// both - a second of twenty-eight ticks and a single 300 ms stall read the same
+    /// on it, and they are different problems (GC or a burst of work against a client
+    /// that cannot take what is being sent).  With the tick lock held.</summary>
+    private static int _late;
+    private static double _worstMs;
+    /// <summary>Frames the clients' queues refused this minute: a socket that is not
+    /// draining, which costs that client's picture and no one else's tick.</summary>
+    private static int _droppedLast;
+
+    // ---- per-system cost, for `MECH_PROF=1` ---------------------------------
+    // The tick's own total says it is too slow; it cannot say where.  Every entry
+    // of `world.systems` is a delegate, so turning one into a timed one is a wrap
+    // and nothing else: the measured cost is the real one, and with the switch off
+    // this whole block is dead (`world.systems` keeps its own list).
+    private static readonly bool PROF =
+        Environment.GetEnvironmentVariable("MECH_PROF") == "1";
+    private static string[] _sysNames = Array.Empty<string>();
+    private static double[] _sysMs = Array.Empty<double>();
+    private static long[] _sysN;
+
+    /// <summary>Wrap every system with a timer, once, before the loop starts.</summary>
+    private static void prof_wrap()
+    {
+        if (!PROF) return;
+        var inner = world.systems;
+        var names = new List<string>(inner.Count);
+        var ms = new double[inner.Count];
+        var n = new long[inner.Count];
+        var wrapped = new List<Action<World, float>>(inner.Count);
+        for (int k = 0; k < inner.Count; k++)
+        {
+            int slot = k;
+            var f = inner[k];
+            names.Add(f.Method.DeclaringType?.Name + "." + f.Method.Name);
+            wrapped.Add((w, dt) =>
+            {
+                long t0 = Stopwatch.GetTimestamp();
+                f(w, dt);
+                ms[slot] += (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+                n[slot] += 1;
+            });
+        }
+        world.systems = wrapped;
+        _sysNames = names.ToArray();
+        _sysMs = ms;
+        _sysN = n;
+    }
+
+    /// <summary>The eight systems that cost the most this minute, ms per tick.
+    /// Printed under the `Perf stats` line and then reset.</summary>
+    private static void prof_report()
+    {
+        if (!PROF || _sysNames.Length == 0) return;
+        long ticks = Math.Max(_sysN.Max(), 1);
+        var order = Enumerable.Range(0, _sysNames.Length)
+                              .OrderByDescending(i => _sysMs[i]).Take(8);
+        var parts = new List<string>();
+        foreach (int i in order)
+            parts.Add($"{_sysNames[i]} {_sysMs[i] / ticks:0.00}");
+        log.LogInformation("  cost ms/tick: " + string.Join(", ", parts));
+        Array.Clear(_sysMs);
+        Array.Clear(_sysN);
+    }
+
     public static readonly bool DEBUG = Environment.GetEnvironmentVariable("MECH_DEBUG") == "1";
     // An empty server is a paused server: with nobody on the wire there is
     // nothing to simulate and no one to simulate it for.  `MECH_DEBUG=1` keeps
@@ -298,6 +364,7 @@ public static class Server
              : Environment.GetEnvironmentVariable("MECH_RANGE") == "1" ? "range" : "battle";
         var t0 = Stopwatch.GetTimestamp();
         world = new World(mode: MODE);
+        prof_wrap();
         log.LogInformation($"world built: {MODE} map {world.terrain.w}x{world.terrain.d} tiles, " +
                            $"{world.towns.Count} towns, {world.lanes.Count} lanes");
         STATIC = Netcode.static_payload(world);
@@ -523,8 +590,13 @@ public static class Server
                     lock (_wlock)
                     {
                         int tick = world.tick + 1;
+                        long t0 = Stopwatch.GetTimestamp();
                         world.update(TICK_DT);
                         broadcast(tick);
+                        double ms = (Stopwatch.GetTimestamp() - t0) * 1000.0
+                                    / Stopwatch.Frequency;
+                        if (ms > TICK_DT * 1000.0) _late += 1;
+                        if (ms > _worstMs) _worstMs = ms;
                     }
                 }
                 catch (Exception ex)
@@ -590,10 +662,19 @@ public static class Server
             }
         }
         int loiter = e.count("drone");
+        int dropped = 0;
+        foreach (var client in CONNECTIONS.Values) dropped += client.dropped;
         log.LogInformation(
             "Perf stats: TPS: {tps:0.00} Unit count: Mech: {mech}, APC: {apc}, " +
-            "Rifleman: {rifleman}, Loitering munition: {loiter}",
-            TPS, mech, apc, rifleman, loiter);
+            "Rifleman: {rifleman}, Loitering munition: {loiter} | " +
+            "overruns: {late} ticks over {budget:0.#} ms, worst {worst:0.0} ms, " +
+            "dropped frames: {dropped}",
+            TPS, mech, apc, rifleman, loiter, _late, TICK_DT * 1000.0, _worstMs,
+            dropped - _droppedLast);
+        prof_report();
+        _late = 0;
+        _worstMs = 0.0;
+        _droppedLast = dropped;
     }
 
     // ------------------------------------------------------------------
@@ -891,6 +972,47 @@ public static class Server
                                   new Vec3(dx / len * spd, dy / len * spd, dz / len * spd),
                                   wd.life, tgt);
                 info(client, $"DEBUG MISSILE {wd.key} {mdist:0} m out");
+                break;
+            }
+            case "debug_swarm" when DEBUG:
+            {
+                // development helper, and the heaviest one: put a cloud of loitering
+                // munitions over a point in front of this hull, already at cruise and
+                // already told which ring each one holds, so the load is the flight
+                // model's and not the climbing-out's.
+                //   n      how many (default 100, capped at 1000)
+                //   dist   m ahead of this hull for the cloud's centre (default 1200)
+                //   spread m radius the rings are seeded over (default 400)
+                //   alt    m above each one's own ground (default 200)
+                //   faction 默认是调用者本方：敌方的 400 发会被 CPU 的 30 mm 一挺挺打掉，
+                //          而这一条要量的是"它们都在"的那一帧
+                if (!world.ecs.is_alive(pl.mech)) break;
+                int n = Math.Clamp(inum(msg, "n", 100), 1, 1000);
+                float sdist = MathF.Max(120f, f32(msg, "dist", 1200f));
+                float spread = MathF.Max(20f, f32(msg, "spread", 400f));
+                float alt = MathF.Max(20f, f32(msg, "alt", Defs.DRONE_AGL));
+                int sfac = inum(msg, "faction", pl.faction);
+                var sp = world.ecs.fv("pos").get3(pl.mech);
+                float cx = sp.x + MathF.Cos(pl.in_yaw) * sdist;
+                float cz = sp.z + MathF.Sin(pl.in_yaw) * sdist;
+                int swid = Defs.WID_LOITER;
+                var swd = Defs.WEAPONS[swid];
+                int skind = Systems.Weapons.kind_id(swd.kind);
+                // the golden angle: deterministic, and no two rings land on one spot
+                const float GOLDEN = 2.399963f;
+                for (int k = 0; k < n; k++)
+                {
+                    float ang = k * GOLDEN;
+                    float rad = spread * MathF.Sqrt((k + 0.5f) / n);
+                    float x = cx + MathF.Cos(ang) * rad;
+                    float z = cz + MathF.Sin(ang) * rad;
+                    float y = world.terrain.height_at(x, z) + alt;
+                    // the tangent, at cruise: each arrives already flying its ring
+                    var vel = new Vec3(-MathF.Sin(ang), 0f, MathF.Cos(ang)) * Defs.DRONE_CRUISE;
+                    world.spawn_round(-1, sfac, swid, skind, new Vec3(x, y, z), vel,
+                                      swd.life, -1, -1, null, null, new Vec3(x, y, z));
+                }
+                info(client, $"DEBUG SWARM {n} loitering munitions");
                 break;
             }
             case "debug_trees" when DEBUG:

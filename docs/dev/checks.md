@@ -99,6 +99,7 @@
 | `hold` | 帧钟本身：一段线路何时被 held、凭什么放行——健康、远而干净、沉默后复语、沉默不返、不再报 `st` 的老客户端、下行堵死队列不空 | `clean` 至 `jam` 各行 `ok`，以及每行的 held 计数与放行 tick |
 | `diag --minutes N` | 每 300 tick 打印 6 台 combat unit 的一行状态 | 车队在做什么：`target`、`state`、`mag`、`mem`、`pull` |
 | `net --minutes 20 --from 8` | 一个脚本飞行员的下载量，按分钟 | 每分钟 kB/s、末尾 `mean` 与分项占比 |
+| `wire --minutes 1 --dump PATH` | 端到端：把一位飞行员的一帧帧**字节**连同每行的世界真值写进一个文件，由 `tests/frontend/net/wire.test.mjs` 用前端自己的解码器读回来逐字段比对 | 每帧的 `pos scale`（本帧该列的量子），判词在 node 那一侧：位置误差 / 角度误差 |
 | `tiers --minutes 14 --from 8` | 同一场战斗里兴趣球分层（6/4.5/4/3/2 km）省了什么 | `snapshot X kB/s -> Y kB/s (Z%)` |
 | `drive` | 机甲推力律：功率曲线、g 上限、坡度、刹车、巡航、停坡、直角转向 | `measured` 列对 `theory` 列，末行 `all rows match the law` |
 | `terrain` | 地形：分面坡度分布、高度分位、车道可驶性、`height_at` 与 `los` 单次成本 | `max`/`ceiling` 那一对、`ns/call`、`ms/call` |
@@ -131,6 +132,14 @@
 搜索。12 min 的一跑里被派的目标几乎总是吃满两发（`1` 这一档基本不出现：贪心一遍就把两个名额填
 满），同一时刻挂目标的弹是 6–28 发，其余 30–45 发在搜索——`PER_TARGET` 的 2 与"表里只有几台车"
 合起来就是弹多而目标少的全部原因。
+
+**`wire`** —— 唯一一条跨两端的读数：这里产出字节与真值，`node --test
+tests/frontend/net/wire.test.mjs` 用 `frontend/src/net/view.js`（游戏本身用的那一份）解码，
+按两端各自的表逐字段比较。它抓的是"表序错、宽度错、量子粗"这三类只有看到数字才现形的问题——
+1.54.1 之前没有任何一跑能回答"远端的数是不是服务端那个数"。夹具 `tests/cases/wire.json`
+（8 帧、290 行，37 kB）是提交进仓库的，换 `MECH_SEED` 或换表之后用上面的命令重新生成。
+误差判据写在测试里：位置 1 cm、速度 5 cm/s、角度 0.02 rad。`--check wire` 自己打印每帧
+`pos scale`，即该列的量子——1.54.2 读数是弹丸列 0.3–0.7 mm、机甲列 0.1–0.4 mm。
 
 **`range`** —— 靶场世界的一个最小冒烟测试：能起、能打、能验。2 min 用 0.4 s（8989 ticks/s），
 `shots launched: 20`。

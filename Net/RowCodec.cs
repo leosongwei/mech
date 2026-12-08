@@ -16,15 +16,26 @@
 //   delta row  id + a change mask + only the fields that changed: what the same
 //              entity costs on every frame after that.
 //
-// The scale is per column per frame, so a column whose rows barely moved is
-// quantised finely and one whose rows are crossing the map is quantised coarsely,
+// The float a delta row carries is the *second* difference: how much this frame's
+// motion differs from the last one's, not how far the entity moved.  A hull at a
+// steady speed, a bullet in flight, a munition circling at its cruise all travel
+// the same distance every frame, so "nothing changed" is one zero byte per
+// component - and, because what is left is a change of velocity over one frame
+// rather than a velocity, a column is no longer coarsened by its fastest row.
+// Before this, one 1080 m/s bullet in the round block set a 0.57 m step for a
+// 42 m/s munition in the same block, and that munition was drawn half a metre
+// wrong and correcting in jumps; the same frame now carries 0.05 m of residual
+// for the bullet and millimetres for the munition.
+//
+// The scale is per column per frame, so a column whose rows are barely changing
+// speed is quantised finely and one in a hard manoeuvre is quantised coarsely,
 // without either side having to know which of the two it is looking at.  The
 // error is bounded by half a scale and never accumulates: the residual is
-// measured against the value the client is *holding*, so each frame corrects the
-// last one's rounding instead of carrying it.  That is also why the baseline
-// saved below is the reconstructed value and not the world's - the two sides must
-// hold the same number, and they do, because both round the same expression to
-// float32 (`Math.fround` on the client).
+// measured against the value and the motion the client is *holding*, so each
+// frame corrects the last one's rounding instead of carrying it.  That is also
+// why the baseline saved below is the reconstructed pair and not the world's -
+// the two sides must hold the same numbers, and they do, because both round the
+// same expressions to float32 (`Math.fround` on the client).
 
 using System.Buffers.Binary;
 
@@ -64,7 +75,23 @@ public static class RowCodec
     {
         public readonly float[] f;
         public readonly uint[] u;
-        public Row(int nf, int nu) { f = new float[nf]; u = new uint[nu]; }
+        /// <summary>The rate this row is moving at over one frame: the difference
+        /// the last frame's reconstruction ended on, which is what the next frame's
+        /// residual is measured against (`Block.encode`).</summary>
+        public readonly float[] d;
+        /// <summary>Whether `d` is still unknown: a row is born with no motion, and
+        /// the one sample a frame carries is not a motion until there are two.  Such
+        /// a row travels whole - and is left out of the frame's scale, so a round
+        /// entering the picture does not coarsen the column for everything already
+        /// in it.</summary>
+        public bool fresh;
+        public Row(int nf, int nu)
+        {
+            f = new float[nf];
+            u = new uint[nu];
+            d = new float[nf];
+            fresh = true;
+        }
     }
 
     /// <summary>One block's worth of per-connection state: the values this pilot
@@ -97,6 +124,7 @@ public static class RowCodec
 
         private readonly float[] cur_f;
         private readonly uint[] cur_u;
+        private readonly HashSet<int> live = new();     // the ids this frame names
         private readonly int[] q;          // the row being written, quantised
         private readonly float[] max_res;
 
@@ -153,7 +181,12 @@ public static class RowCodec
         /// <summary>Where this block ends, for a reader that prices a frame instead
         /// of drawing it (`Harness/NetCheck.cs`): the preamble, then each row's own
         /// width - the mask says which fields a delta row carries.</summary>
-        public int skip(ReadOnlySpan<byte> buf, int off, int n)
+        public int skip(ReadOnlySpan<byte> buf, int off, int n) => walk(buf, off, n, null);
+
+        /// <summary>The same walk, also naming the rows it passes (`ids`): what
+        /// `Harness/WireCheck.cs` needs to ask the world for the truth behind the
+        /// very rows a frame carried.</summary>
+        public int walk(ReadOnlySpan<byte> buf, int off, int n, List<int>? ids)
         {
             if (n == 0) return off;
             int keys = BinaryPrimitives.ReadUInt16LittleEndian(buf[off..]);
@@ -161,6 +194,7 @@ public static class RowCodec
             int firstKey = n - keys;
             for (int k = 0; k < n; k++)
             {
+                ids?.Add(BinaryPrimitives.ReadInt32LittleEndian(buf[at..]));
                 at += 4;                                  // the id
                 if (k >= firstKey) { at += raw; continue; }
                 int bits = 0;
@@ -183,12 +217,18 @@ public static class RowCodec
         public int encode(World world, int viewer, List<int> ids, byte[] buf, ref int off)
         {
             int head = off;
-            // pass one: how far each column moves in this frame, over the rows that
-            // already have a baseline here
+            // pass one: how much each column's *motion* changes in this frame, over
+            // the rows that already have a baseline here.  What is sent is the
+            // difference between this frame's step and the last one's, not the step
+            // itself: a hull at a steady speed, a bullet in flight, a munition
+            // circling at its cruise all move the same distance every frame, and a
+            // frame that says "still doing what I was doing" costs one zero byte per
+            // component.  It is also what keeps one fast row from coarsening the
+            // column for every slow one: 72 m of travel is 0.05 m of *change*.
             Array.Clear(max_res);
             foreach (int eid in ids)
             {
-                if (!rows.TryGetValue(eid, out var b)) continue;
+                if (!rows.TryGetValue(eid, out var b) || b.fresh) continue;
                 gather(world, eid, viewer, cur_f, cur_u);
                 for (int i = 0; i < fields.Length; i++)
                 {
@@ -197,7 +237,7 @@ public static class RowCodec
                     int s = fslot[i];
                     for (int k = 0; k < f.n; k++)
                     {
-                        float d = MathF.Abs(cur_f[s + k] - b.f[s + k]);
+                        float d = MathF.Abs((cur_f[s + k] - b.f[s + k]) - b.d[s + k]);
                         if (d > max_res[f.col]) max_res[f.col] = d;
                     }
                 }
@@ -216,7 +256,7 @@ public static class RowCodec
             spill.Clear();
             foreach (int eid in ids)
             {
-                if (!rows.TryGetValue(eid, out var b)) { spill.Add(eid); continue; }
+                if (!rows.TryGetValue(eid, out var b) || b.fresh) { spill.Add(eid); continue; }
                 gather(world, eid, viewer, cur_f, cur_u);
                 int bits = 0;
                 bool fits = true;
@@ -240,7 +280,10 @@ public static class RowCodec
                         at = _write_delta(buf, at, i, fields[i]);
                 _w32(buf, mask_at - 4, (uint)eid);
                 for (int m = 0; m < masks; m++) buf[mask_at + m] = (byte)(bits >> (8 * m));
-                // the baseline is what the client now holds, not what the world says
+                // the baseline is what the client now holds, not what the world says:
+                // the row's motion takes the step the byte carried, and the value
+                // moves by that motion, in that order and in float32, so both sides
+                // hold the same two numbers
                 for (int i = 0; i < fields.Length; i++)
                 {
                     var f = fields[i];
@@ -248,7 +291,11 @@ public static class RowCodec
                     if (f.ty == Ty.F32)
                     {
                         float step = scale[f.col];
-                        for (int k = 0; k < f.n; k++) b.f[s + k] = b.f[s + k] + q[s + k] * step;
+                        for (int k = 0; k < f.n; k++)
+                        {
+                            b.d[s + k] = b.d[s + k] + q[s + k] * step;
+                            b.f[s + k] = b.f[s + k] + b.d[s + k];
+                        }
                     }
                     else
                     {
@@ -258,7 +305,9 @@ public static class RowCodec
             }
 
             // pass three: whole rows, for the entities this pilot has never been
-            // told about and for the ones whose motion outgrew this frame's scale
+            // told about and for the ones whose motion outgrew this frame's scale.
+            // A whole row says where the entity is, so it has no motion behind it
+            // any more - the next frame measures against where it stands.
             foreach (int eid in ids)
             {
                 if (!spill.Contains(eid)) continue;
@@ -267,10 +316,16 @@ public static class RowCodec
                 for (int i = 0; i < fields.Length; i++) at = _write_raw(buf, at, i, fields[i]);
                 if (rows.TryGetValue(eid, out var r))
                 {
+                    // the motion is what this whole row says it is: where the entity
+                    // stands now, less where the client held it.  Both sides subtract
+                    // the same two float32 numbers, so both end up with the same rate
+                    // and the next frame is a delta again
+                    for (int k = 0; k < fslots; k++) r.d[k] = cur_f[k] - r.f[k];
                     Array.Copy(cur_f, r.f, fslots);
                     Array.Copy(cur_u, r.u, uslots);
+                    r.fresh = false;
                 }
-                else rows[eid] = _snapshot();
+                else r = rows[eid] = _snapshot();
             }
             _w16(buf, head, spill.Count);
 
@@ -280,10 +335,11 @@ public static class RowCodec
         }
 
         // ----------------------------------------------------------------
-        /// <summary>Quantise one float field against the row's baseline.  Returns
-        /// whether the row has to mention it: a component that rounds to zero is a
-        /// component the client leaves where it is.  `fits` is false when this
-        /// frame's scale is too fine for the motion, and the row travels whole.</summary>
+        /// <summary>Quantise one float field's change of motion against the row's
+        /// baseline.  Returns whether the row has to mention it: a component that
+        /// rounds to zero is a component still moving as it was, and the client
+        /// carries on with it.  `fits` is false when this frame's scale is too fine
+        /// for the change, and the row travels whole.</summary>
         private bool _quantise(int i, in Field f, Row b, out bool fits)
         {
             int s = fslot[i];
@@ -292,7 +348,7 @@ public static class RowCodec
             fits = true;
             for (int k = 0; k < f.n; k++)
             {
-                float d = cur_f[s + k] - b.f[s + k];
+                float d = (cur_f[s + k] - b.f[s + k]) - b.d[s + k];
                 int v = step > 0f ? (int)MathF.Round(d / step) : 0;
                 if (v > 127 || v < -127) fits = false;
                 q[s + k] = v;
@@ -353,11 +409,15 @@ public static class RowCodec
             return r;
         }
 
-        /// <summary>An id the frame did not name is a row the client threw away.</summary>
+        /// <summary>An id the frame did not name is a row the client threw away, and
+        /// the baseline has to go with it: one side holding a row the other does not
+        /// is a delta row the client cannot apply.  The count alone says nothing -
+        /// one entity leaving and another arriving is the same count - so the ids are
+        /// matched, into the same set every frame.</summary>
         private void _prune(List<int> ids)
         {
-            if (rows.Count == ids.Count) return;
-            var live = new HashSet<int>(ids);
+            live.Clear();
+            foreach (int eid in ids) live.Add(eid);
             List<int>? gone = null;
             foreach (int eid in rows.Keys)
                 if (!live.Contains(eid)) (gone ??= new List<int>()).Add(eid);

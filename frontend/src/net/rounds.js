@@ -55,9 +55,10 @@ const POSE_TAU = 0.04;    // s: the lag the drawn attitude keeps behind the carr
 function newRound(id) {
   return {
     id, kind: 0, wid: 0, faction: 0, link: false, gen: 0,
-    // the wire's own values: the row's baseline, which the next frame's deltas are
-    // measured against (`codec.js`), and what the drawing state below is read off
-    v: newValues(ROUND),
+    // the wire's own values and the motion between them: the pair is the baseline
+    // the next frame's deltas are measured against (`codec.js`), and what the
+    // drawing state below is read off
+    v: newValues(ROUND), rate: newValues(ROUND),
     ax: 0, ay: 0, az: 0, vx: 0, vy: 0, vz: 0,
     x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0,
     q0: new Float32Array(4), q1: new Float32Array(4), qa: new Float32Array(4),
@@ -100,7 +101,7 @@ export class Rounds {
       if (!key && fresh) {
         throw new Error(`snapshot: round ${id} arrived as a delta row with no row to delta against`);
       }
-      off = readFields(dv, off + 4, ROUND.fields, scales, r.v, key);
+      off = readFields(dv, off + 4, ROUND.fields, scales, r.v, r.rate, key, !fresh);
       r.kind = r.v.kind;
       r.wid = r.v.wid;
       r.faction = r.v.faction;

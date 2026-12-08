@@ -223,11 +223,12 @@ export function newValues(cls) {
 }
 
 // A row's own object: the render state the interpolation eases, the fields every
-// class may write, the two-slot arrays a mech or an APC fills, and `v` - the values
-// the wire last left on this row, which is what the next frame deltas against.
+// class may write, the two-slot arrays a mech or an APC fills, and the wire's own
+// pair - `v`, the values the last frame left on this row, and `rate`, the motion
+// between them, which is what the next frame's deltas are measured against.
 export function newEntity(id) {
   return { id, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, turret: 0, leg: 0, syaw: 0, spitch: 0,
-    gaze: 0, tgaze: 0, link: false, cls: -1, v: null,
+    gaze: 0, tgaze: 0, link: false, cls: -1, v: null, rate: null,
     vx: 0, vy: 0, vz: 0, hp: [0, 0, 0, 0], ammo: [0, 0], mag: [0, 0], weapon: [0, 0] };
 }
 

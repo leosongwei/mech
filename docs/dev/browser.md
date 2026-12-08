@@ -26,7 +26,7 @@
 | 门 | 是什么 |
 | --- | --- |
 | `g.net.meta` | 最近一条 meta：金钱、血量、波次、重生、`god`、`winner`、`lock_target` |
-| `g.net.entities` / `.projectiles` / `.smoke` / `.contacts` | 插值后的图（`Map`）、导弹、烟、小地图点 |
+| `g.net.entities` / `.projectiles` / `.smoke` / `.contacts` | 插值后的图（`Map`）、弹丸、烟、小地图点。一发弹的行是它**被画出来**的位姿：`x` / `y` / `z` 与 `yaw` / `pitch` / `roll` 是两帧之间推出来的，`vx` / `vy` / `vz` 是它最新样本的速度（[client.md](client.md) §6.1） |
 | `g.net.tick` / `.held` / `.loss` / `.rttMs` / `.tps` | 时钟与网络三数字（同一份数据 HUD 在用） |
 | `g.net.send({t:'…'})` | 一条调试或输入消息；`g.net.send({t:'respawn'})` 永远允许 |
 | `g.input` | 摇杆与视线：`yaw` / `pitch` / `freeYaw` / `zoom` / `zeroRange` / `fireL` / `fireR` |

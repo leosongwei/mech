@@ -150,3 +150,121 @@ export function invert4(out, m) {
   out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
   return out;
 }
+
+// ---- rotations as quaternions ------------------------------------------------
+// A rotation has two forms here, and each answers one question.  `composeInto`
+// writes the matrix, which is what a frame draws with.  A quaternion says what a
+// rotation is *between* two others, so an attitude that is sampled at 15 Hz and
+// drawn at 60 Hz is held as one (`net/rounds.js`): slerping two quaternions turns
+// the short way round on the same sphere, where slerping a yaw and a pitch
+// separately would swing a nose through a third direction.  Same frame convention
+// as `composeInto`: local +X forward, +Y up, +Z right.  A quaternion is four
+// numbers, `x, y, z, w`, in an array of any kind.
+
+// The attitude of a body flying along `f` with its wing leaning `roll` about the
+// nose - the flight path from the wire's velocity and the lean from its one bank
+// byte (`Net/Netcode.cs` `_bank_byte`).  The level wing is the world's own up
+// turned square to the flight path; a round standing on its tail has none, and
+// there the lean is taken from a wing pointing north.
+export function quatTrack(out, fx, fy, fz, roll = 0) {
+  const l = Math.hypot(fx, fy, fz);
+  if (l < 1e-6) { out[0] = 0; out[1] = 0; out[2] = 0; out[3] = 1; return out; }
+  const x = fx / l, y = fy / l, z = fz / l;
+  // up minus its component along the flight path: (0,1,0) - y * f
+  let ux = -x * y, uy = 1 - y * y, uz = -z * y;
+  let ul = Math.hypot(ux, uy, uz);
+  if (ul < 1e-3) { ux = 0; uy = 0; uz = 1; ul = 1; }
+  ux /= ul; uy /= ul; uz /= ul;
+  // right = forward x up
+  let rx = y * uz - z * uy, ry = z * ux - x * uz, rz = x * uy - y * ux;
+  if (roll) {
+    const cr = Math.cos(roll), sr = Math.sin(roll);
+    const nu = ux * cr + rx * sr, nv = uy * cr + ry * sr, nw = uz * cr + rz * sr;
+    const nr = rx * cr - ux * sr, ns = ry * cr - uy * sr, nt = rz * cr - uz * sr;
+    ux = nu; uy = nv; uz = nw; rx = nr; ry = ns; rz = nt;
+  }
+  // the basis as a rotation matrix, columns forward / up / right, read back as a
+  // quaternion by whichever of the four entries the trace leaves largest
+  const m00 = x, m01 = ux, m02 = rx;
+  const m10 = y, m11 = uy, m12 = ry;
+  const m20 = z, m21 = uz, m22 = rz;
+  const tr = m00 + m11 + m22;
+  if (tr > 0) {
+    const s = Math.sqrt(tr + 1) * 2;
+    out[3] = 0.25 * s;
+    out[0] = (m21 - m12) / s;
+    out[1] = (m02 - m20) / s;
+    out[2] = (m10 - m01) / s;
+  } else if (m00 > m11 && m00 > m22) {
+    const s = Math.sqrt(1 + m00 - m11 - m22) * 2;
+    out[3] = (m21 - m12) / s;
+    out[0] = 0.25 * s;
+    out[1] = (m01 + m10) / s;
+    out[2] = (m02 + m20) / s;
+  } else if (m11 > m22) {
+    const s = Math.sqrt(1 + m11 - m00 - m22) * 2;
+    out[3] = (m02 - m20) / s;
+    out[0] = (m01 + m10) / s;
+    out[1] = 0.25 * s;
+    out[2] = (m12 + m21) / s;
+  } else {
+    const s = Math.sqrt(1 + m22 - m00 - m11) * 2;
+    out[3] = (m10 - m01) / s;
+    out[0] = (m02 + m20) / s;
+    out[1] = (m12 + m21) / s;
+    out[2] = 0.25 * s;
+  }
+  return out;
+}
+
+// The rotation a fraction `t` of the way from `a` to `b` along the sphere they
+// share.  `t` past 1 continues the same arc at the same rate, which is how a
+// round's attitude is dead-reckoned past the newest sample it was sent in: the
+// two samples give the rate, the age of the newest one gives how far to carry it.
+// Two attitudes are the same rotation up to sign, and the short way round is the
+// half with the positive dot product.
+export function quatSlerp(out, a, b, t) {
+  const ax = a[0], ay = a[1], az = a[2], aw = a[3];
+  let bx = b[0], by = b[1], bz = b[2], bw = b[3];
+  let d = ax * bx + ay * by + az * bz + aw * bw;
+  if (d < 0) { d = -d; bx = -bx; by = -by; bz = -bz; bw = -bw; }
+  if (d > 0.9995) {
+    // this close, the arc is a straight line in the four numbers
+    const s = 1 - t;
+    let ox = ax * s + bx * t, oy = ay * s + by * t;
+    let oz = az * s + bz * t, ow = aw * s + bw * t;
+    const l = Math.hypot(ox, oy, oz, ow) || 1;
+    out[0] = ox / l; out[1] = oy / l; out[2] = oz / l; out[3] = ow / l;
+    return out;
+  }
+  const th = Math.acos(d), st = Math.sin(th);
+  const ka = Math.sin((1 - t) * th) / st, kb = Math.sin(t * th) / st;
+  out[0] = ax * ka + bx * kb;
+  out[1] = ay * ka + by * kb;
+  out[2] = az * ka + bz * kb;
+  out[3] = aw * ka + bw * kb;
+  return out;
+}
+
+// The three angles `composeInto` takes, read back off a quaternion: `out.yaw`,
+// `out.pitch` and `out.roll`, the same order and the same signs, so
+// `composeInto(out, …, yaw, pitch, sx, sy, sz, roll)` draws exactly the rotation
+// the quaternion holds.  `roll` is what is left over once the nose has turned:
+// the angle between the body's own up and the level up the yaw and pitch leave.
+export function quatEuler(out, q) {
+  const x = q[0], y = q[1], z = q[2], w = q[3];
+  const m00 = 1 - 2 * (y * y + z * z);   // forward
+  const m10 = 2 * (x * y + z * w);
+  const m20 = 2 * (x * z - y * w);
+  const yaw = Math.atan2(m20, m00);
+  const pitch = Math.asin(clamp(m10, -1, 1));
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const ux = -cy * sp, uy = cp, uz = -sy * sp;    // up, before the roll
+  const rx = -sy, ry = 0, rz = cy;                // right, before the roll
+  const bx = 2 * (x * y - z * w), by = 1 - 2 * (x * x + z * z), bz = 2 * (y * z + x * w);
+  out.yaw = yaw;
+  out.pitch = pitch;
+  out.roll = Math.atan2(bx * rx + by * ry + bz * rz, bx * ux + by * uy + bz * uz);
+  return out;
+}

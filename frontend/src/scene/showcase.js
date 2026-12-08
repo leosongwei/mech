@@ -3,11 +3,11 @@
 // the game draws, not a copy of it, and two of them can stand side by side while
 // a match runs behind them.
 //
-// A piece is the *wire's* own shape: a round is a weapon id and its `proj_kind`,
-// a hull is a unit `etype`, and both names are resolved through the client's copy
-// of the tables (`defs.weapons` / `defs.units`), never written down twice. The
-// pieces are plain objects in two arrays that `app/frame.js` hands to
-// `emitUnits` / `emitProjectiles` after the snapshot's own.
+// A piece is the *row's* own shape: a round is a weapon id, its `proj_kind` and
+// the pose it is drawn at, a hull is a unit `etype`, and both names are resolved
+// through the client's copy of the tables (`defs.weapons` / `defs.units`), never
+// written down twice. The pieces are plain objects in two arrays that
+// `app/frame.js` hands to `emitUnits` / `emitProjectiles` after the snapshot's own.
 //
 // Place and facing are the caller's: `x` / `y` / `z` in world metres, `yaw` /
 // `pitch` in radians. A piece asked for without a position lands in a row in
@@ -69,6 +69,7 @@ export function showcase(app, spec) {
     box.projectiles.push({
       id, kind, wid: wd.wid, x: at.x, y: at.y, z: at.z,
       vx: d[0] * SPEED, vy: d[1] * SPEED, vz: d[2] * SPEED,
+      yaw: at.yaw, pitch: at.pitch,
       roll: spec.roll === undefined ? 0 : spec.roll,
     });
     piece.round = wd.key;

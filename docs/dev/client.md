@@ -5,7 +5,7 @@
 > 接起来、场景的局部坐标与放置约定，以及构建、图标、质量档这类"只影响画面"的常驻约定。
 > **代码**：`frontend/src/`（`core/`、`render/`、`app/`、`scene/`）、`frontend/scripts/`、
 > `frontend/webpack.config.js`
-> **核对**：1.42.0 / 2026-11-24
+> **核对**：1.53.0 / 2026-12-08
 
 ## 1. 构建与 `assets/`
 
@@ -61,7 +61,7 @@
 | 目录 | 职责 | 关键入口 |
 | --- | --- | --- |
 | `core/` | 共享数字与纯函数 | `config.js`（客户端常量）、`math.js`（`compose` / `composeInto` / `dirFrom`）、`fcs.js`（§11） |
-| `net/` | 二进制与 JSON 的解析、插值后的图 | `client.js`（`send` / `meta` / `entities` / `contacts` / `ack`）、`wire.js`、`rows.js`、`view.js` |
+| `net/` | 二进制与 JSON 的解析、插值后的图 | `client.js`（`send` / `meta` / `entities` / `contacts` / `ack`）、`wire.js`、`rows.js`、`view.js`、`rounds.js`（弹丸的位姿预测） |
 | `map/` | 地图数据与两条碰撞规则 | `field.js`（`MapData` / `heightAt`）、`solid.js`（弹）、`sight.js`（眼）、`predict.js`（客户端弹道预测）、`tiles.js`（地块词汇、树）、`paint.js` |
 | `audio/` | 声音图与声部 | `index.js`（`GameAudio`）、`graph.js`、`field.js`（声音场）、`cues.js`、`alarms.js` |
 | `render/` | 设备、场景图、各层 | `index.js`（`Renderer`、`ORDER`）、`instances.js`、`primitives.js`、`materials.js`、`ground.js`、`roads.js`、`props.js`、`sky.js`、`overlay.js`、`textures.js`、`camera.js`（§5、§7） |
@@ -79,7 +79,7 @@
 | --- | --- |
 | `time` | 帧时钟、消息与赏金弹字的寿命、受击闪与抖动衰减 |
 | `input` | 读取本帧输入、光学档与平滑后的倍率、调零值 |
-| `net` | 把最新快照插值进画的这一帧（EMA，时间常数 14） |
+| `net` | 把最新快照插值进画的这一帧（单位与烟罐：EMA，时间常数 14；弹丸：沿自身速度外推，见 §6） |
 | `sound` | 声音场：波前到了谁那里就播谁（用实时位置与 `viewYaw`） |
 | `send` | 30 Hz 输入消息（含 `st` 这个 ack，RTT 与拥塞都靠它） |
 | `own` | 自己那台车：位姿、死亡点、整备面板与受伤判定 |
@@ -123,6 +123,12 @@
 pitch 已经在手上时用 `FORWARD + p`。`b.put(PRIM.BOX, p, yaw, pitch, sx, sy, sz, …)` 的缩放
 三分量对应 **sx 沿炮口、sy 竖直、sz 横向**——最后两个写反就是一根躺下的吊舱。
 
+旋转的插值在四元数上做，绘制的矩阵仍由三个角写出。`quatTrack` 由一条航迹与一个坡度角
+造出同一套朝向的四元数，`quatSlerp` 在两个样本之间插值（`t` 越过 1 就是按同一角速度外推），
+`quatEuler` 把它读回 `yaw` / `pitch` / `roll` 交给 `composeInto`——两条路给出同一个矩阵，
+`tests/frontend/net/rounds.test.mjs` 逐元素比对，所以"插值用什么表示"与"怎么画"解耦。
+欧拉角不能直接插：转弯中的弹头会经过它从未飞过的方向，而一个坡度角在 ±π 处会绕远路。
+
 放置一块零件有两条路，`scene/helpers.js` 各给一个：
 
 * **`at(b, mesh, e, yaw, pitch, ox, oy, oz, …)`**：把偏移按**同一个 yaw** 转出去
@@ -142,6 +148,33 @@ pitch 已经在手上时用 `FORWARD + p`。`b.put(PRIM.BOX, p, yaw, pitch, sx, 
   人体模型上没有可转的部件，而步兵行也不上线这个字段。
 * `SIGHT_Y`（5.05，与 `defs.MECH_EYE` 同一个数）是塔的光轴高度，座舱眼正坐在那里，
   所以自己的观瞄头不进绘制列表（`scene/units/mech.js` 的 `own`），别人的都画。
+
+### 6.1 弹丸画在样本之后，单位和烟罐画在样本之前
+
+两次快照之间，车体与烟罐朝最新样本缓过去（一阶 EMA），弹丸相反：从接到样本的那一帧起，
+每一发都按**该样本自带的速度**往前推，姿态沿**该样本与上一份样本之间的四元数弧**往前推。
+延迟一个样本再插值对这种对象是错的——一发 1000 m/s 的弹丸落后 66 ms 就是 66 m，落在
+它的曳光后面，也落在它自己的命中点后面。于是：
+
+| 量 | 基准 | 外推量 |
+| --- | --- | --- |
+| 位置 | 最新样本的 `pos` | `vel` × 该样本到达后的帧龄 |
+| 姿态 | 最新与上一份样本的 `quatTrack(vel, roll)` | 同一段弧按同一角速度续到帧龄，再以一阶滞后（`POSE_TAU` 40 ms）追上去 |
+| 帧龄上限 | 0.25 s（`AGE_MAX`） | 超过即当作线路卡住，画面停在原处 |
+
+* 基准量是**相邻两份样本之间的时长**（`seg`，缺省 15 Hz，钳在 1/60–0.5 s）：它就是
+  "再加一个样本的距离"。样本换了，位置基准立刻换成新的 `pos`——续出来的位置与该样本之间
+  差的是这一段的直线近似误差（弹道的为零，制导弹的是几厘米），肉眼不可见。
+* 姿态要那层滞后，是因为**角速度不是常数**：续出来的弧按两样本之间的平均转速走，样本到达时
+  真实姿态与它差的正是转速在这一个样本里的变化量，直接写进去就是一帧跳十几度（巡飞弹压进
+  盘旋的那一下）。外推给出一段领先，滞后收回大约一半，剩下的把修正摊到三帧里。
+  位置不需要这一层：它的误差本来就是厘米级。
+* 弹丸第一次出现时没有可插的上一份样本，`q0`、`q1` 与画出来的 `qa` 都取该样本自己的姿态，
+  弧是一个点。
+* `net/rounds.js` 持有这些行（按 id 跨快照保留），`net/view.js` 的 `absorb` 只把这一帧的
+  字节交给它；`scene/projectile.js` 只读 `x/y/z/yaw/pitch/roll`，不知道它们怎么来的。
+  渲染、告警盘、敌弹圈读的是同一批行，所以圈画在弹丸被画的地方。
+* 这条路上没有一字节回给服务器，也不参与火控解算：火控用的是自己的定律（§11）。
 
 ## 7. 实例、three、屏幕空间叠层
 

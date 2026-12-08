@@ -91,9 +91,9 @@ export class Client {
     if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(obj));
   }
 
-  // smooth the render state towards the last snapshot
-  interpolate(alpha) {
-    this.view.interpolate(alpha);
+  // smooth the render state towards the last snapshot, and carry the rounds on
+  interpolate(alpha, dt) {
+    this.view.interpolate(alpha, dt);
   }
 
   _snapshot(buf) {

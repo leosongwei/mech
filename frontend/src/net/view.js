@@ -1,21 +1,24 @@
 // The picture: every row the wire has told us about, and the state those rows are
-// eased towards between snapshots.
+// drawn with between snapshots.
 //
 // `absorb` decodes one snapshot frame - the five class blocks, the projectiles,
 // the smoke, the minimap's contacts - into the maps and lists the rest of the
 // client reads by name.  The rows themselves are laid out in `rows.js`; this file
 // is the state they live in, and the one owner of what a frame did *not* mention.
+// A unit or a canister is eased towards the newest sample; a round is carried
+// past it at its own velocity (`rounds.js`), because a round is never drawn late.
 
 import { wrapPi } from '../core/math.js';
-import { CLASSES, decodeRow, measureAccel, newEntity, PROJ_TARGET_LINK, resetRow, ROWS } from './rows.js';
-import { BANK_STEPS, CLOCK, CONTACT_QUANT, CONTACT_STRIDE, HEADER, PROJ_STRIDE, SMOKE_STRIDE,
-         setBuffer } from './wire.js';
+import { CLASSES, decodeRow, measureAccel, newEntity, resetRow, ROWS } from './rows.js';
+import { Rounds } from './rounds.js';
+import { CLOCK, CONTACT_QUANT, CONTACT_STRIDE, HEADER, SMOKE_STRIDE, setBuffer } from './wire.js';
 
 export class View {
   constructor() {
     this.datalink = false;       // the init payload's optional capability declaration
     this.entities = new Map();
-    this.projectiles = [];
+    this.rounds = new Rounds();  // the rounds in flight, and the motion they are drawn with
+    this.projectiles = this.rounds.list;
     this.smoke = [];            // canisters in flight and deployed puffs
     this.smokeBy = new Map();   // the same rows, by id, for `absorb`'s own lookups
     // the minimap's own list: every unit on the field, updated at 3.75 Hz
@@ -62,29 +65,9 @@ export class View {
       throw new Error(`snapshot: class rows end at ${off} B, the header counts ${end} B`);
     }
 
-    const proj = [];
     const nProj = dv.getUint16(CLOCK + 10, true);
-    for (let k = 0; k < nProj; k++) {
-      const flags = dv.getUint8(off + 7);
-      proj.push({
-        id: dv.getUint32(off, true),
-        kind: dv.getUint8(off + 4),
-        wid: dv.getUint8(off + 5),
-        faction: dv.getUint8(off + 6),
-        link: this.datalink && !!(flags & PROJ_TARGET_LINK),
-        x: dv.getFloat32(off + 8, true),
-        y: dv.getFloat32(off + 12, true),
-        z: dv.getFloat32(off + 16, true),
-        vx: dv.getFloat32(off + 20, true),
-        vy: dv.getFloat32(off + 24, true),
-        vz: dv.getFloat32(off + 28, true),
-        // the round's own bank, off the wire as a signed quarter of a degree: zero for
-        // every kind that has no aileron to lean with
-        roll: dv.getInt8(off + 32) * BANK_STEPS,
-      });
-      off += PROJ_STRIDE;
-    }
-    this.projectiles = proj;
+    off = this.rounds.absorb(dv, off, nProj, this.datalink);
+    this.projectiles = this.rounds.list;
 
     // smoke: a short-lived cloud and the canisters on their way to become one.
     // Positions are interpolated like the units, so a canister does not stutter
@@ -153,7 +136,10 @@ export class View {
   }
 
   // smooth the render state towards the last snapshot
-  interpolate(alpha) {
+  interpolate(alpha, dt) {
+    // the rounds are not eased towards a sample, they are carried past it: the row
+    // knows its own velocity and its own turn (`rounds.js`)
+    this.rounds.step(dt);
     for (const p of this.smoke) {
       p.x += (p.tx - p.x) * alpha;
       p.y += (p.ty - p.y) * alpha;

@@ -217,8 +217,7 @@ export function newValues(cls) {
   const v = {};
   for (const f of c.fields) {
     const n = f[2] || 1;
-    if (f[1] === 'f32') v[f[0]] = new Float32Array(n);
-    else v[f[0]] = n === 1 ? 0 : new Array(n).fill(0);
+    v[f[0]] = n === 1 ? 0 : (f[1] === 'f32' ? new Float32Array(n) : new Array(n).fill(0));
   }
   return v;
 }

@@ -53,16 +53,25 @@ export class View {
       const firstKey = n - keys;
       for (let k = 0; k < n; k++) {
         const id = dv.getUint32(off, true);
+        const key = k >= firstKey;
         let e = this.entities.get(id);
         if (!e) {
+          // a delta row is measured against a row this client holds: a delta for an
+          // id it has never been told about means the two baselines disagree, and
+          // applying it to a zeroed holder draws a hull somewhere it never was
+          if (!key) throw new Error(`snapshot: unit ${id} arrived as a delta row with no row to delta against`);
           e = newEntity(id);
           this.entities.set(id, e);
         }
         // a row is decoded into a holder shaped like its class's table, and that
         // holder is the baseline: the class never changes inside a round, but an id
-        // handed back to the next round does
-        if (e.cls !== cls) { e.v = newValues(cls); e.cls = cls; }
-        off = readFields(dv, off + 4, table.fields, scales, e.v, k >= firstKey);
+        // handed back to the next round does - and that row is a key row
+        if (e.cls !== cls) {
+          if (!key) throw new Error(`snapshot: unit ${id} changed class on a delta row`);
+          e.v = newValues(cls);
+          e.cls = cls;
+        }
+        off = readFields(dv, off + 4, table.fields, scales, e.v, key);
         resetRow(e, cls);
         applyRow(e, cls, this.datalink);
         measureAccel(e, this.tick);

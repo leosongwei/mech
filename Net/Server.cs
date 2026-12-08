@@ -203,6 +203,8 @@ public sealed class Client
     private readonly Channel<(string kind, byte[] data)> q;
 
     public readonly int born_tick;   // the world clock when he connected
+    /// <summary>What has already been put in this pilot's meta frames (the towns).</summary>
+    public readonly Netcode.MetaMemo meta = new();
 
     public Client(WebSocket ws, int pid, int born_tick)
     {
@@ -220,9 +222,14 @@ public sealed class Client
         });
     }
 
-    public void offer(string kind, byte[] data)
+    /// <summary>Queue a frame for the writer thread.  A full queue refuses it - the
+    /// tick goes on for everybody else - and says so, which is how a snapshot the
+    /// pilot never saw is kept out of his baseline (`View.rounds.resync`).</summary>
+    public bool offer(string kind, byte[] data)
     {
-        if (!q.Writer.TryWrite((kind, data))) dropped += 1;
+        if (q.Writer.TryWrite((kind, data))) return true;
+        dropped += 1;
+        return false;
     }
 
     public async Task writer(CancellationToken ct)
@@ -570,7 +577,11 @@ public static class Server
                 {
                     client.view.at(world, pl);
                     byte[]? contacts = pl.faction == Defs.FACTION_RED ? contacts_red : contacts_blue;
-                    client.offer("b", Netcode.snapshot_bytes(world, client.view, contacts));
+                    // a frame that never left the queue was never decoded, so the
+                    // rows it was measured against must not become the baseline:
+                    // the next frame he does get is all key rows (~`resync`)
+                    if (!client.offer("b", Netcode.snapshot_bytes(world, client.view, contacts)))
+                        client.view.rounds.resync();
                 }
                 else
                 {
@@ -605,7 +616,7 @@ public static class Server
                 }
             }
             if (tick % META_EVERY == 0)
-                client.offer("t", json(Netcode.meta_payload(world, pl)));
+                client.offer("t", json(Netcode.meta_payload(world, pl, client.meta)));
         }
     }
 

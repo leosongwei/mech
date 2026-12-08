@@ -55,6 +55,9 @@ public static class NetCheck
         var projSum = new long[nb];
         var smokeSum = new long[nb];
         var nearSum = new long[nb];     // unit rows a 2 km interest sphere would keep
+        var roundSum = new long[nb];    // bytes the round block took, preamble and all
+        var unitByteSum = new long[nb]; // the same for the five class blocks
+        var keySum = new long[nb];      // how many of its rows were key rows
         var fxEv = new int[nb];
         var fxKeep = new int[nb];
         var metaN = new int[nb];
@@ -113,10 +116,28 @@ public static class NetCheck
                 // the frame's own rows, off its header (five class counts, then
                 // rounds, smoke and the minimap block) - the field is only the
                 // pond it was picked from now that the wire is a tier sphere
+                // the blocks are walked, not counted: a row is as wide as the fields
+                // that changed (`Net/RowCodec.cs`), so the only way to price one is
+                // the way a client reads one
+                int at = Netcode.HEADER;
+                long unitBytes = 0;
                 for (int c = 0; c < Netcode.ROWS; c++)
-                    unitSum[min] += BitConverter.ToUInt16(snap, Netcode.CLOCK + c * 2);
+                {
+                    int n = BitConverter.ToUInt16(snap, Netcode.CLOCK + c * 2);
+                    unitSum[min] += n;
+                    int end = view.units[c].skip(snap, at, n);
+                    unitBytes += end - at;
+                    at = end;
+                }
+                unitByteSum[min] += unitBytes;
                 projSum[min] += BitConverter.ToUInt16(snap, Netcode.CLOCK + 10);
-                smokeSum[min] += BitConverter.ToUInt16(snap, Netcode.CLOCK + 12);
+                int npr = BitConverter.ToUInt16(snap, Netcode.CLOCK + 10);
+                int roundAt = at;
+                keySum[min] += npr == 0 ? 0 : BitConverter.ToUInt16(snap, at);
+                at = view.rounds.skip(snap, at, npr);
+                roundSum[min] += at - roundAt;
+                int nsm = BitConverter.ToUInt16(snap, Netcode.CLOCK + 12);
+                smokeSum[min] += nsm;
                 nearSum[min] += (pl.mech >= 0 && e.is_alive(pl.mech)) ? near(world, pl.mech, 2000f) : 0;
             }
             if (fx is not null)
@@ -162,7 +183,8 @@ public static class NetCheck
 
         // ---- summary over the whole measured window ----
         double sSnap = 0, sFx = 0, sMeta = 0, sHead = 0, sCon = 0;
-        long sUnits = 0, sProj = 0, sSmoke = 0, sNear = 0;
+        long sUnits = 0, sProj = 0, sSmoke = 0, sNear = 0, sRound = 0, sKeys = 0;
+        long sUnitBytes = 0;
         int sSnaps = 0, sMetas = 0, peak = -1;
         for (int k = (int)from; k <= minutes; k++)
         {
@@ -171,6 +193,7 @@ public static class NetCheck
             sSnap += clockB[k];
             sUnits += unitSum[k]; sProj += projSum[k]; sSmoke += smokeSum[k];
             sNear += nearSum[k];
+            sRound += roundSum[k]; sKeys += keySum[k]; sUnitBytes += unitByteSum[k];
             sSnaps += snapN[k]; sMetas += metaN[k];
             if (peak < 0 || snapB[k] > snapB[peak]) peak = k;
         }
@@ -194,24 +217,24 @@ public static class NetCheck
         double uRow = (double)sUnits / per_snap, pRow = (double)sProj / per_snap;
         double mRow = (double)sSmoke / per_snap;
         double snapBytes = sSnap / per_snap;
-        double uBytes = snapBytes - Netcode.HEADER - pRow * Netcode.PROJ_STRIDE
-                        - mRow * Netcode.SMOKE_STRIDE
-                        - sCon / per_snap;      // the minimap block rides every 8th tick
+        double rBytes = (double)sRound / per_snap;
+        double uBytes = (double)sUnitBytes / per_snap;
         double hz = Server.SNAP_EVERY > 0 ? 30.0 / Server.SNAP_EVERY : 30.0;
         Console.WriteLine($"   one frame: {snapBytes / 1024:0.00} kB x {hz:0} Hz  =  "
                           + $"units {uBytes:0} B x {uRow:0} rows ({uBytes / uRow:0} B each, {100 * uBytes / snapBytes:0}%),  "
-                          + $"rounds {pRow * Netcode.PROJ_STRIDE:0} B x {pRow:0} rows ({100 * pRow * Netcode.PROJ_STRIDE / snapBytes:0}%),  "
+                          + $"rounds {rBytes:0} B x {pRow:0} rows ({rBytes / Math.Max(pRow, 1):0.0} B each, "
+                          + $"{(double)sKeys / per_snap:0.0} of them key rows, {100 * rBytes / snapBytes:0}%),  "
                           + $"smoke {mRow * Netcode.SMOKE_STRIDE:0} B x {mRow:0.0}");
         Console.WriteLine($"   one meta: {sMeta / Math.Max(sMetas, 1):0} B x {30.0 / Server.META_EVERY:0} Hz "
                           + $"({100 * sMeta / total:0}% of the wire)");
         double nearUnits = (double)sNear / Math.Max(sSnaps, 1), nearBytes = Netcode.HEADER
-                          + nearUnits * (uBytes / Math.Max(uRow, 1)) + pRow * Netcode.PROJ_STRIDE
+                          + nearUnits * (uBytes / Math.Max(uRow, 1)) + rBytes
                           + mRow * Netcode.SMOKE_STRIDE;
         Console.WriteLine($"   the frame carries {uRow:0} unit rows; a 2 km sphere alone would carry "
                           + $"{nearUnits:0} ({rate((long)nearBytes, hz, 1024):0} kB/s of the "
                           + $"{rate((long)snapBytes, hz, 1024):0})");
         Console.WriteLine($"   heaviest minute: {peak} ({snapB[peak] / 60 / 1024:0.0} kB/s snapshots)");
-        whatif(world, pl);
+        whatif(world, pl, rBytes / Math.Max(pRow, 1));
         Console.WriteLine($"   wire CPU over the window: snapshot {cpuSnap / 1000:0.00} s, "
                           + $"fx {cpuFx / 1000:0.00} s, meta {cpuMeta / 1000:0.00} s "
                           + $"({(cpuSnap + cpuFx + cpuMeta) / (ticks * dt) / 1000:0.000} ms/simulated second)");
@@ -226,7 +249,7 @@ public static class NetCheck
     /// has - compress it, stop sending what the pilot cannot use, send a leaner
     /// row.  Not a proposal, a ceiling: each line is measured on the field the
     /// run just produced, so the next decision is a number and not a guess.</summary>
-    private static void whatif(World world, Player pl)
+    private static void whatif(World world, Player pl, double roundRow)
     {
         var e = world.ecs;
         var raw = Netcode.snapshot_bytes(world, new Netcode.SnapshotView { all = true });
@@ -265,7 +288,7 @@ public static class NetCheck
                 if (dx * dx + dz * dz <= r * r) kp++;
             }
             long bytes = Netcode.HEADER + ub
-                         + (long)kp * Netcode.PROJ_STRIDE + (long)ns * Netcode.SMOKE_STRIDE;
+                         + (long)(kp * roundRow) + (long)ns * Netcode.SMOKE_STRIDE;
             Console.WriteLine($"     inside {r,4:0} m     {bytes / kb,7:0.00} kB x {hz:0} Hz = {rate(bytes, hz, kb),6:0} kB/s"
                               + $"   ({ku} unit + {kp} round rows)");
         }
@@ -286,17 +309,6 @@ public static class NetCheck
         Console.WriteLine($"     infantry >400 m   {noFar / kb,7:0.00} kB x {hz:0} Hz = {rate(noFar, hz, kb),6:0} kB/s"
                           + $"   ({inf} infantry, {far} of them out of range)");
 
-        // and the floor: quantise the pose.  `pos` / `vel` are f32 today; an
-        // int16 pair (1 m, 1 m/s) carries the same battle in half the bytes for
-        // everything that has one - which is what a delta scheme would do next.
-        long quant = Netcode.HEADER + (long)np * 20 + (long)ns * 32;
-        foreach (int eid in world.all_units())
-        {
-            int et = e.uv("etype")[eid];
-            quant += Netcode.row_bytes(et) - (et == Defs.ETYPE_BASE ? 6 : 12);
-        }
-        Console.WriteLine($"     int16 pos/vel     {quant / kb,7:0.00} kB x {hz:0} Hz = {rate(quant, hz, kb),6:0} kB/s"
-                          + $"   (pose as 1 m / 1 m/s shorts)");
     }
 
     /// <summary>bytes per simulated second at a snapshot rate</summary>

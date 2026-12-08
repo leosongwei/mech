@@ -1,20 +1,18 @@
-// The five per-class row layouts, as data.
+// The row layouts, as data: one table per class, and the same table on the server
+// (`Net/Netcode.cs`).  A *key row* is these fields in this order at their own
+// widths, behind a u32 id; a *delta row* is the same fields measured against the
+// values this client already holds (`codec.js`), the id in front and a change mask
+// behind it.  Which of the two a row is comes from its block's preamble.
 //
-// A unit row is as wide as its *kind* needs (`Netcode.ROWS`): the classes are mech
-// 80 B, apc 52 B, base 32 B, wreck/bunker 27 B, infantry/civilian/corpse 22 B, and
-// the header carries one count per class in that order.  An entity id is a u32 on
-// both sides of the wire: ids are minted once per round (`Ecs/Ecs.cs`) and nothing
-// bounds them to 65536.  The table below *is* the layout: no byte offset is written
-// down anywhere, they fall out of the field order and the width of its type, so a
-// new class is one entry and a width that drifts from the server cannot hide - the
-// decode cursor misses the block behind it and `view.absorb` throws with both
-// numbers.
+// No byte offset is written down anywhere: they fall out of the field order, the
+// width of the type and - for a float - the scale column it is quantised with, so
+// a width that drifts from the server cannot hide: the cursor misses the block
+// behind it and `view.absorb` throws with both numbers.
 //
-// Every field in `EVERY_ROW` is carried by every class; every other field is
-// optional and has a default (`CLEAR`), which is what `resetRow` writes back
-// before a row is decoded: ids start over at the bottom of each round
-// (`World.reset_match`), so the id a mech carried last round may be a rifleman's
-// now, and a rifleman is not to inherit the magazines of the mech it was.
+// `bytes` is the key row's width (4 B of id plus the fields), which is what the
+// class cost before the codec existed and what an entity still costs on the frame
+// it enters.  Every field is carried by its own class only, so a class that does
+// not carry one gets its default back before the row is applied (`CLEAR`).
 
 import { TICK_HZ } from '../core/config.js';
 import { TAU } from '../core/math.js';
@@ -26,7 +24,7 @@ import { TAU } from '../core/math.js';
 const ACC_TAU = 0.25;           // s
 const ACC_JUMP = 25;            // m/s^2, against a mech's 9.3 and an APC's 8
 
-const SIZE = { u8: 1, u16: 2, u32: 4, f32: 4 };
+export const SIZE = { u8: 1, i8: 1, u16: 2, u32: 4, f32: 4 };
 
 export const TARGET_LINK = 1 << 6;       // MECH / APC flags: shared target observation
 export const PROJ_TARGET_LINK = 1 << 0;  // projectile +5: shared guided-round observation
@@ -39,113 +37,125 @@ export const AIR_ROUND = { ROCKET: 1, SACLOS: 2, TOP: 3, DRONE: 4 };
 export const isAirRound = (kind) => kind === AIR_ROUND.ROCKET
   || kind === AIR_ROUND.SACLOS || kind === AIR_ROUND.TOP || kind === AIR_ROUND.DRONE;
 
+// A float field's fourth element names the scale column it is measured with: the
+// position, the velocity, the hull's own angles and (on a mech) the sight's, so a
+// crew that swings its head around does not coarsen the hull it is sitting in.
 export const CLASSES = [
   {
     name: 'mech',               // everything: hull, arms, magazines, the sight head
     bytes: 80,
+    cols: 4,
     fields: [
-      ['id', 'u32'], ['etype', 'u8'], ['faction', 'u8'],
-      ['owner', 'u8'], ['flags', 'u8'], ['target', 'u32'],
-      ['pos', 'f32', 3], ['yaw', 'f32'],
-      ['pitch', 'f32'], ['turret', 'f32'], ['leg', 'f32'],
-      ['vel', 'f32', 3],
+      ['etype', 'u8'], ['faction', 'u8'], ['owner', 'u8'], ['flags', 'u8'],
+      ['target', 'u32'],
+      ['pos', 'f32', 3, 0],
+      ['yaw', 'f32', 1, 2], ['pitch', 'f32', 1, 2],
+      ['turret_yaw', 'f32', 1, 2], ['leg_yaw', 'f32', 1, 2],
+      ['vel', 'f32', 3, 1],
       ['hp', 'u16'], ['arm_hp', 'u16', 2],      // left arm, then right
       ['ammo', 'u16', 2], ['mag', 'u16', 2], ['weapon', 'u16', 2],
-      ['syaw', 'f32'], ['spitch', 'f32'],
+      ['sight_yaw', 'f32', 1, 3], ['sight_pitch', 'f32', 1, 3],
       ['gaze', 'u16'],                        // where the crew's aperture points
     ],
   },
   {
     name: 'apc',                // turret and velocity, no arms and no sight head
     bytes: 52,
+    cols: 3,
     fields: [
-      ['id', 'u32'], ['etype', 'u8'], ['faction', 'u8'],
-      ['owner', 'u8'], ['flags', 'u8'], ['target', 'u32'],
-      ['pos', 'f32', 3], ['yaw', 'f32'],
-      ['pitch', 'f32'], ['turret', 'f32'],
-      ['vel', 'f32', 3], ['hp', 'u16'],
+      ['etype', 'u8'], ['faction', 'u8'], ['owner', 'u8'], ['flags', 'u8'],
+      ['target', 'u32'],
+      ['pos', 'f32', 3, 0],
+      ['yaw', 'f32', 1, 2], ['pitch', 'f32', 1, 2], ['turret_yaw', 'f32', 1, 2],
+      ['vel', 'f32', 3, 1],
+      ['hp', 'u16'],
       ['gaze', 'u16'],                        // where the crew's aperture points
     ],
   },
   {
     name: 'base',               // a body, its gun, one hp pool
     bytes: 32,
+    cols: 2,
     fields: [
-      ['id', 'u32'], ['etype', 'u8'], ['faction', 'u8'],
-      ['pos', 'f32', 3], ['yaw', 'f32'],
-      ['pitch', 'f32'], ['turret', 'f32'], ['hp', 'u16'],
+      ['etype', 'u8'], ['faction', 'u8'],
+      ['pos', 'f32', 3, 0],
+      ['yaw', 'f32', 1, 1], ['pitch', 'f32', 1, 1], ['turret_yaw', 'f32', 1, 1],
+      ['hp', 'u16'],
     ],
   },
   {
     name: 'wreck',              // a body, a heading, what it used to be (bits 4-5)
     bytes: 27,
+    cols: 2,
     fields: [
-      ['id', 'u32'], ['etype', 'u8'], ['faction', 'u8'], ['flags', 'u8'],
-      ['pos', 'f32', 3], ['yaw', 'f32'], ['leg', 'f32'],
+      ['etype', 'u8'], ['faction', 'u8'], ['flags', 'u8'],
+      ['pos', 'f32', 3, 0],
+      ['yaw', 'f32', 1, 1], ['leg_yaw', 'f32', 1, 1],
     ],
   },
   {
     name: 'infantry',           // infantry / civilian / corpse: a point and a heading
     bytes: 22,
+    cols: 2,
     fields: [
-      ['id', 'u32'], ['etype', 'u8'], ['faction', 'u8'],
-      ['pos', 'f32', 3], ['yaw', 'f32'],
+      ['etype', 'u8'], ['faction', 'u8'],
+      ['pos', 'f32', 3, 0],
+      ['yaw', 'f32', 1, 1],
     ],
   },
 ];
 
+// A round, in the same shape: the one class whose rows the block header counts
+// separately (`Netcode.PROJ_STRIDE` is its key row).
+export const ROUND = {
+  name: 'round',
+  bytes: 33,
+  cols: 2,
+  fields: [
+    ['kind', 'u8'], ['wid', 'u8'], ['faction', 'u8'], ['flags', 'u8'],
+    ['pos', 'f32', 3, 0],
+    ['vel', 'f32', 3, 1],
+    ['bank', 'i8'],
+  ],
+};
+
 export const ROWS = CLASSES.map((c) => c.bytes);
 
-// The fields every class carries, so there is no default to fall back to.
-const EVERY_ROW = new Set(['id', 'etype', 'faction', 'pos', 'yaw']);
-
-// How one named field lands on the entity.  `k` is the element index of a
-// repeated field: `pos` and `vel` are the same three floats whatever the class
-// calls them, and `arm_hp` / `ammo` / `mag` / `weapon` are one per arm.
+// How one named field lands on the entity, out of the values holder the codec
+// filled.  `k` is the element index of a repeated field: `pos` and `vel` are the
+// same three floats whatever the class calls them, and `arm_hp` / `ammo` / `mag` /
+// `weapon` are one per arm.
 const PUT = {
-  id: (e, dv, o) => { e.id = dv.getUint32(o, true); },
-  etype: (e, dv, o) => { e.type = dv.getUint8(o); },
-  faction: (e, dv, o) => { e.faction = dv.getUint8(o); },
-  owner: (e, dv, o) => { e.owner = dv.getUint8(o); },
-  flags: (e, dv, o) => { e.flags = dv.getUint8(o); },
+  etype: (e, v) => { e.type = v.etype; },
+  faction: (e, v) => { e.faction = v.faction; },
+  owner: (e, v) => { e.owner = v.owner; },
+  flags: (e, v) => { e.flags = v.flags; },
   // nothing in the sights is 0xFFFFFFFF on the wire and -1 on this side
-  target: (e, dv, o) => {
-    const t = dv.getUint32(o, true);
-    e.target = t === 0xFFFFFFFF ? -1 : t;
-  },
+  target: (e, v) => { e.target = v.target === 0xFFFFFFFF ? -1 : v.target; },
   // the snapshot's position and heading are the *targets* the render state eases
   // towards (`view.interpolate`); the pose itself is kept next to them
-  pos: (e, dv, o, k) => {
-    const v = dv.getFloat32(o, true);
-    if (k === 0) e.tx = v; else if (k === 1) e.ty = v; else e.tz = v;
-  },
-  yaw: (e, dv, o) => { e.tyaw = dv.getFloat32(o, true); },
-  pitch: (e, dv, o) => { e.pitch = dv.getFloat32(o, true); },
-  turret: (e, dv, o) => { e.turret = dv.getFloat32(o, true); },
-  leg: (e, dv, o) => { e.leg = dv.getFloat32(o, true); },
-  vel: (e, dv, o, k) => {
-    const v = dv.getFloat32(o, true);
-    if (k === 0) e.vx = v; else if (k === 1) e.vy = v; else e.vz = v;
-  },
+  pos: (e, v) => { e.tx = v.pos[0]; e.ty = v.pos[1]; e.tz = v.pos[2]; },
+  yaw: (e, v) => { e.tyaw = v.yaw; },
+  pitch: (e, v) => { e.pitch = v.pitch; },
+  turret_yaw: (e, v) => { e.turret = v.turret_yaw; },
+  leg_yaw: (e, v) => { e.leg = v.leg_yaw; },
+  vel: (e, v) => { e.vx = v.vel[0]; e.vy = v.vel[1]; e.vz = v.vel[2]; },
   // the hull pool and then the arms' (`arm_hp` writes into the same array); the
   // wire's column 1 is the torso's old slot and is always zero, so the writer
   // clears the slots behind it and no class has to say so
-  hp: (e, dv, o) => {
-    e.hp[0] = dv.getUint16(o, true);
-    e.hp[1] = 0; e.hp[2] = 0; e.hp[3] = 0;
-  },
-  arm_hp: (e, dv, o, k) => { e.hp[2 + k] = dv.getUint16(o, true); },
-  ammo: (e, dv, o, k) => { e.ammo[k] = dv.getUint16(o, true); },
-  mag: (e, dv, o, k) => { e.mag[k] = dv.getUint16(o, true); },
-  weapon: (e, dv, o, k) => { e.weapon[k] = dv.getUint16(o, true); },
-  // where the crew is looking: `yaw` / `pitch` are the laid gun
-  syaw: (e, dv, o) => { e.syaw = dv.getFloat32(o, true); },
-  spitch: (e, dv, o) => { e.spitch = dv.getFloat32(o, true); },
+  hp: (e, v) => { e.hp[0] = v.hp; e.hp[1] = 0; e.hp[2] = 0; e.hp[3] = 0; },
+  arm_hp: (e, v) => { e.hp[2] = v.arm_hp[0]; e.hp[3] = v.arm_hp[1]; },
+  ammo: (e, v) => { e.ammo[0] = v.ammo[0]; e.ammo[1] = v.ammo[1]; },
+  mag: (e, v) => { e.mag[0] = v.mag[0]; e.mag[1] = v.mag[1]; },
+  weapon: (e, v) => { e.weapon[0] = v.weapon[0]; e.weapon[1] = v.weapon[1]; },
+  // where the crew is looking: `yaw` / `pitch` above are the laid gun
+  sight_yaw: (e, v) => { e.syaw = v.sight_yaw; },
+  sight_pitch: (e, v) => { e.spitch = v.sight_pitch; },
   // ...and the aperture, which on an AI crew is a different bearing from the gun's
   // (`Systems/AI/Watch.cs`).  Two bytes over the full turn is `Netcode._angle`:
   // 0.0055 deg, far finer than anything reads it.  Eased like `yaw`, because a
   // 150 deg/s sweep sampled at 15 Hz is a 10 deg step per snapshot
-  gaze: (e, dv, o) => { e.tgaze = (dv.getUint16(o, true) / 65536) * TAU - Math.PI; },
+  gaze: (e, v) => { e.tgaze = (v.gaze / 65536) * TAU - Math.PI; },
 };
 
 // What a field reads as on a row of a class that does not carry it.
@@ -154,17 +164,17 @@ const CLEAR = {
   flags: (e) => { e.flags = 0; },
   target: (e) => { e.target = -1; },
   pitch: (e) => { e.pitch = 0; },
-  turret: (e) => { e.turret = 0; },
-  leg: (e) => { e.leg = 0; },
+  turret_yaw: (e) => { e.turret = 0; },
+  leg_yaw: (e) => { e.leg = 0; },
   vel: (e) => { e.vx = 0; e.vy = 0; e.vz = 0; },
   hp: (e) => { e.hp[0] = 0; e.hp[1] = 0; e.hp[2] = 0; e.hp[3] = 0; },
   arm_hp: (e) => { e.hp[2] = 0; e.hp[3] = 0; },
   ammo: (e) => { e.ammo[0] = 0; e.ammo[1] = 0; },
   mag: (e) => { e.mag[0] = 0; e.mag[1] = 0; },
   weapon: (e) => { e.weapon[0] = 0; e.weapon[1] = 0; },
-  syaw: (e) => { e.syaw = 0; },
+  sight_yaw: (e) => { e.syaw = 0; },
+  sight_pitch: (e) => { e.spitch = 0; },
   gaze: (e) => { e.tgaze = 0; },
-  spitch: (e) => { e.spitch = 0; },
 };
 
 // the union of every name the table mentions, in the order it first appears
@@ -176,24 +186,49 @@ for (const c of CLASSES) {
 // Two checks at load, so a table that disagrees with the wire fails on the boot
 // page instead of as a rifleman with a mech's magazines.
 for (const c of CLASSES) {
-  let bytes = 0;
-  for (const f of c.fields) bytes += SIZE[f[1]] * (f[2] || 1);
+  let bytes = 4;                    // the id every row opens with
+  for (const f of c.fields) {
+    bytes += SIZE[f[1]] * (f[2] || 1);
+    if (!PUT[f[0]]) throw new Error(`row layout ${c.name}: no reader for ${f[0]}`);
+  }
   if (bytes !== c.bytes) {
     throw new Error(`row layout ${c.name}: fields add up to ${bytes} B, the class is ${c.bytes} B`);
   }
   const own = new Set(c.fields.map((f) => f[0]));
   for (const n of NAMES) {
-    if (own.has(n) || CLEAR[n] || EVERY_ROW.has(n)) continue;
+    if (own.has(n) || CLEAR[n]) continue;
     throw new Error(`row layout ${c.name}: no default for ${n}`);
   }
   c.clear = NAMES.filter((n) => !own.has(n) && CLEAR[n]).map((n) => CLEAR[n]);
 }
+{
+  let bytes = 4;
+  for (const f of ROUND.fields) bytes += SIZE[f[1]] * (f[2] || 1);
+  if (bytes !== ROUND.bytes) {
+    throw new Error(`row layout ${ROUND.name}: fields add up to ${bytes} B, not ${ROUND.bytes}`);
+  }
+}
+
+// The values holder a decoded row lands in: one slot per field, a scalar for a
+// single value and an array for a repeated one.  This object *is* the baseline the
+// next frame's deltas are measured against.
+export function newValues(cls) {
+  const c = typeof cls === 'number' ? CLASSES[cls] : cls;
+  const v = {};
+  for (const f of c.fields) {
+    const n = f[2] || 1;
+    if (f[1] === 'f32') v[f[0]] = new Float32Array(n);
+    else v[f[0]] = n === 1 ? 0 : new Array(n).fill(0);
+  }
+  return v;
+}
 
 // A row's own object: the render state the interpolation eases, the fields every
-// class may write, and the two-slot arrays a mech or an APC fills.
+// class may write, the two-slot arrays a mech or an APC fills, and `v` - the values
+// the wire last left on this row, which is what the next frame deltas against.
 export function newEntity(id) {
   return { id, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, turret: 0, leg: 0, syaw: 0, spitch: 0,
-    gaze: 0, tgaze: 0, link: false,
+    gaze: 0, tgaze: 0, link: false, cls: -1, v: null,
     vx: 0, vy: 0, vz: 0, hp: [0, 0, 0, 0], ammo: [0, 0], mag: [0, 0], weapon: [0, 0] };
 }
 
@@ -203,17 +238,11 @@ export function resetRow(e, cls) {
   for (let i = 0; i < clear.length; i++) clear[i](e);
 }
 
-// One unit row, in its class's own layout; the offset of the row after it.
-export function decodeRow(e, dv, off, cls, datalink = false) {
-  const fields = CLASSES[cls].fields;
-  for (let i = 0; i < fields.length; i++) {
-    const f = fields[i];
-    const size = SIZE[f[1]];
-    const n = f[2] || 1;
-    const put = PUT[f[0]];
-    for (let k = 0; k < n; k++) put(e, dv, off + k * size, k);
-    off += size * n;
-  }
+// A decoded row, applied to the entity: the fields this class carries, then the
+// render-state bookkeeping every row shares.
+export function applyRow(e, cls, datalink = false) {
+  const v = e.v;
+  for (const f of CLASSES[cls].fields) PUT[f[0]](e, v);
   e.link = datalink && (cls === 0 || cls === 1) && !!(e.flags & TARGET_LINK);
   e.tpitch = e.pitch;
   e.tturret = e.turret;
@@ -238,7 +267,6 @@ export function decodeRow(e, dv, off, cls, datalink = false) {
     e.mvy += (e.vy - e.mvy) * 0.5;
     e.mvz += (e.vz - e.mvz) * 0.5;
   }
-  return off;
 }
 
 // How hard a hull is pulling is not on the wire and cannot be: nobody broadcasts

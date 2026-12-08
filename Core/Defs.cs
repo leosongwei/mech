@@ -722,10 +722,12 @@ public static partial class Defs
             wid = WID_LOITER, key = "loiter", name = "LOITERING MUNITION", kind = "drone",
             ap = 100f, ad = 100f, ed = 30f, er = 3.0f,
             rpm = 300, mag = 16, reserve = 0, reload = 0.0f, vel = 20f, spread = 0.003f,
-            bias = 0.0f, g = 9.81f, thrust = 8.0f, maxvel = 90f, life = 300.0f,
+            bias = 0.0f, g = 9.81f, thrust = 4.10f, maxvel = 90f, life = 300.0f,
             expire_burst = true, maxdist = 0.0f, ignite = 0.0f, burn = 0.0f,
-            mass = 45.0f, dia = 0.50f, cd0 = 0.60f, k_cl = 0.12f,
-            cl_alpha = 15.0f, cl_max = 4.5f,
+            mass = 45.0f, dia = 0.50f,
+            // the four frontal-area coefficients the other kinds fly on are zero here:
+            // this round's aerodynamics are `MUNITION_AIRFRAME`, written on the wing
+            cd0 = 0.0f, k_cl = 0.0f, cl_alpha = 0.0f, cl_max = 0.0f,
             pn_n = 3.0f, pn_r = 400.0f, pn_v = 25.0f,
             range = 4000, lock_range = 4000, cost = 300, ammo_cost = 10.0f,
             @lock = 2, salvo = 0, semi = 0, ai_gap = LOITER_GAP,
@@ -741,12 +743,56 @@ public static partial class Defs
     // health, so it can be shot down.
     public static readonly string[] INTERCEPT_KINDS = { "rocket", "saclos", "top", "drone" };
 
-    /// <summary>The kinds whose rounds fly on a wing: they own the airframe columns
-    /// (`Components.AIRFRAME_EXTRA`) and go through the flight stages.  A bullet is a
-    /// parabola and owns none of it.  Whether a round can be shot down
-    /// (`INTERCEPT_KINDS`) and whether it has an airframe are two questions that
-    /// happen to share their answer today.</summary>
-    public static readonly string[] AIRFRAME_KINDS = { "rocket", "saclos", "top", "drone" };
+    /// <summary>The kinds whose rounds fly on a wing as a *point mass*: they own
+    /// `Components.AIRFRAME_EXTRA` and go through the seven flight stages.  A bullet is
+    /// a parabola and owns none of it; a loitering munition owns an attitude and the
+    /// body-frame chain instead (`Components.MUNITION_COMPS`), which is why it is not
+    /// on this list.  Whether a round can be shot down (`INTERCEPT_KINDS`) and how it
+    /// is flown are two separate questions, and the munition is where they part.</summary>
+    public static readonly string[] AIRFRAME_KINDS = { "rocket", "saclos", "top" };
+
+    /// <summary>The loitering munition's airframe: the one round on the field flown as
+    /// an aeroplane rather than as a point mass with an angle of attack.
+    ///
+    /// The reference area is the wing's planform, not the fuselage's cross-section, so
+    /// the coefficients read the way a text on aircraft stability reads: 37.5 kg/m² of
+    /// wing loading, a trim lift coefficient of 0.35, the lift slope of a low aspect
+    /// ratio wing.  The four numbers this replaces (`cd0` 0.60 and `cl_max` 4.5, on the
+    /// 0.5 m body's frontal area) describe the same aeroplane in the other convention:
+    /// written on the frontal area, the wing reads as a brick cruising at eight degrees
+    /// of angle of attack.
+    ///
+    /// The derivatives are stated in the body frame (`Core/Aero.cs`): stability and
+    /// damping negative, control positive in the direction its channel is commanded.
+    /// The inertia is about the nose, the wing's top and the right wing; the pitch one
+    /// is the largest because it swings the 1.5 m fuselage while the roll one swings
+    /// only a wing out to a metre.
+    ///
+    /// What these produce, and the envelope they are checked against:
+    /// `./dotnet.sh run -- --check aero`.</summary>
+    public static readonly AirframeDef MUNITION_AIRFRAME = new()
+    {
+        wing_area = 1.20f,                          // m², 2.0 m span on a 0.60 m chord
+        span = 2.00f,
+        chord = 0.60f,
+        inertia = new Vec3(2.5f, 20.0f, 10.0f),     // kg·m²: roll, yaw, pitch
+
+        lift_slope = 4.50f,             // 1/rad, a low aspect ratio wing
+        angle_stall = 0.26f,            // rad, 15 degrees: a 1.17 CL ceiling
+        drag_zero = 0.035f,
+        drag_induced = 0.113f,          // 1/(pi e AR) at an aspect ratio of 3.3
+        drag_side = 2.0f,               // CD per rad² of side-slip
+        side_slope = -0.50f,            // 1/rad
+        pitch_stability = -0.50f,       // 1/rad
+        pitch_damping = -8.00f,
+        pitch_control = 0.20f,          // per unit elevator
+        roll_damping = -0.50f,
+        roll_control = 0.030f,          // per unit aileron
+        roll_dihedral = -0.050f,        // 1/rad
+        yaw_stability = -0.100f,        // 1/rad
+        yaw_damping = -0.200f,
+        yaw_control = 0.040f,           // per unit rudder
+    };
 
     /// <summary>
     /// The Python table finishes itself in a loop right after it is declared
@@ -1673,27 +1719,65 @@ public static partial class Defs
     // span it covers - a property, not a fault (`Systems/Sight/Slew.cs`).
     public const float DRONE_GAZE_RATE = 90.0f * MathF.PI / 180.0f;
     public const float DRONE_ORBIT_R = 250.0f;  // m, the circle it searches from
-    // rad/s the ailerons roll the wing at.  The airframe has one surface per wing and
-    // no rudder, so a course change is paid for in bank before it is paid for in lift
-    // (`Systems/Flights/Roll.cs`): at 180 deg/s a quarter roll is half a second, which
-    // is short against the 36 s the circle takes and long enough that a hard turn sags
-    // for a moment before the height channel catches it.
-    public const float DRONE_ROLL_RATE = 180.0f * MathF.PI / 180.0f;
-    // rad, the steepest bank the guidance asks for.  A turn is paid for in induced
+
+    // ---- the body-frame chain (`Systems/Flights/Body.cs`) -------------------
+    // The munition flies its own physics four times a tick.  One step is a rate loop
+    // closed in `RATE_TIME` over an airframe whose fastest mode is the pitch damping
+    // (`pitch_damping` -8 at 90 m/s is a 0.023 s time constant), so a single step of
+    // 1/30 s would integrate that mode at dt/tau = 1.4 and diverge.  Four steps put
+    // it at 0.35, which is where an explicit Euler step is still a step and not an
+    // oscillation.
+    public const int MUNITION_SUBSTEPS = 4;
+    // s, the time the rate loop takes to close a rate error.  Longer than the
+    // airframe's own fastest mode and shorter than anything the guidance asks for:
+    // the loop is the middle of the three time scales, and the gap above it is what
+    // keeps the guidance from fighting the surfaces.
+    public const float MUNITION_RATE_TIME = 0.09f;
+    // 1/s, a bank error into a commanded roll rate, and the rate caps the command is
+    // held to.  The roll cap is the airframe's own steady state at full aileron
+    // (`roll_control / -roll_damping` = 0.06 rad/s of rate per rad/s of ... see
+    // `--check aero`); the pitch and yaw caps are there so that a large attitude error
+    // asks for a rate the wing can actually hold instead of a spin.
+    public const float MUNITION_BANK_GAIN = 6.0f;
+    public const float MUNITION_ROLL_RATE = 180.0f * MathF.PI / 180.0f;
+    public const float MUNITION_PITCH_RATE = 60.0f * MathF.PI / 180.0f;
+    public const float MUNITION_YAW_RATE = 40.0f * MathF.PI / 180.0f;
+    // 1/s, an angle-of-attack error into a commanded pitch rate, and a side-slip
+    // error into a commanded yaw rate.  The yaw loop is the slowest of the three and
+    // deliberately so: the fin weathercocks the nose onto the flow on its own, and a
+    // tight loop here would fly the aeroplane's Dutch roll out and take the visible
+    // sideslip with it.
+    public const float MUNITION_ALPHA_GAIN = 5.0f;
+    public const float MUNITION_BETA_GAIN = 2.0f;
+    // The angle of attack the autopilot will not ask for, as a fraction of the angle
+    // the wing stalls at, and the smallest (most negative) it will ask for.  The
+    // ceiling is the whole load-factor envelope: `q S CL(ceiling) / m` is the pull
+    // available at this speed, which is what the guidance sizes its turn against.
+    public const float MUNITION_ALPHA_LIMIT = 0.75f;
+    public const float MUNITION_ALPHA_FLOOR = -3.0f * MathF.PI / 180.0f;
+    // The governor on the motor that never goes out.  `MUNITION_TRIM_THROTTLE` is the
+    // opening whose thrust balances the drag at `DRONE_CRUISE` - 1.39 m/s² of it
+    // against 4.10 m/s² of thrust - and `MUNITION_THROTTLE_GAIN` is what puts the motor
+    // against the stop inside a few metres a second of deficit.  The throttle answers
+    // the speed error rather than the climb: pulled up into a climb, gravity takes the
+    // speed first, the error opens the throttle, and the excess thrust over the
+    // level-flight requirement is what climbs.
+    public const float MUNITION_TRIM_THROTTLE = 0.34f;
+    public const float MUNITION_THROTTLE_GAIN = 0.12f;
+
+    // rad, the steepest bank the autopilot will hold.  A turn is paid for in induced
     // drag that grows with the square of the lift coefficient, so there is a bank
     // past which the round spends its speed as fast as the motor can hand it back:
     // at the cruise that line is 45 deg, where `cd0 + k_cl * cl^2` takes the whole
-    // 8 m/s^2 of thrust.  40 deg keeps a metre a second squared of it in hand, and
-    // it is still inside the 35 deg the 250 m circle needs, so the ring is flown at
-    // the bank the circle asks for rather than at this cap
-    // (`Systems/Flights/Drone.cs::_wing`).
+    // 4.1 m/s^2 of thrust.  40 deg keeps it in hand, and it is still inside the 35 deg
+    // the 250 m circle needs, so the ring is flown at the bank the circle asks for
+    // rather than at this cap.
     public const float DRONE_BANK_MAX = 40.0f * MathF.PI / 180.0f;
     // rad, the same cap for the terminal dive, where it can be much wider: there is
     // no height band left to hold and no circle to come back to, and the line the
     // round must fly is proportional navigation's, which is a lateral command.  What
     // both caps are for is the same thing - the wing never goes flat, because a wing
-    // at ninety degrees is a wing with no lift and then the dive is a fall
-    // (`Systems/Flights/Drone.cs::_wing`).
+    // at ninety degrees is a wing with no lift and then the dive is a fall.
     public const float DRONE_BANK_DIVE = 75.0f * MathF.PI / 180.0f;
     // m: an unlocked shot circles the ground the pilot's cross is on, at most this
     // far out, and this far along the bearing when the cross is in the sky.  The

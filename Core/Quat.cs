@@ -1,10 +1,10 @@
 // An orientation, held as a unit quaternion: `w` first, then the vector part.
 //
-// One round carries one of these - the loitering munition, whose wing has two
-// surfaces and no rudder, so a course change is a roll onto the new lift direction
-// followed by a pull (`Systems/Flights/Roll.cs`).  The other three winged kinds are
-// flown as if the wing could point anywhere square to the flight path, which is what
-// a round with an attitude cannot do.
+// One round carries one of these - the loitering munition, which is flown as an
+// aeroplane: its wing makes lift only where its attitude points it, and the surfaces
+// an autopilot holds are what turn it (`Systems/Flights/Body.cs`).  The other three
+// winged kinds are flown as point masses and own no attitude: the guidance says which
+// way it wants the lift to point and the airframe answers within the tick.
 //
 // The body frame is the one the client draws in: +X along the nose, +Y out of the
 // wing's top, +Z out of the right wing.  A bank is `axis_angle(vhat, phi)`, so the
@@ -64,6 +64,11 @@ public readonly struct Quat
         var t = u.cross(v) * 2f;
         return v + t * w + u.cross(t);
     }
+
+    /// <summary>The inverse rotation: the one that takes world axes into body axes, so
+    /// a world vector read through it is the same vector in the airframe's own frame
+    /// (`AirData.measure`).</summary>
+    public Quat conjugate => new(w, -x, -y, -z);
 
     /// <summary>A rotation of `angle` radians about `axis`, right-handed.</summary>
     public static Quat axis_angle(Vec3 axis, float angle)

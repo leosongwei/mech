@@ -142,8 +142,8 @@ Flights.Lift.run         力一：升力
 Flights.Drag.run         力二：阻力
 Flights.Thrust.run       力三：推力（点火窗口）
 Flights.Gravity.run      力四：重力
-Flights.Thrust.Commanded.run  力三之二：常开的调速器（游荡弹药）
 Flights.Integrate.run    积一步，公布这一腿
+Flights.Body.run         游荡弹药：刚体 + 飞控，四个子步
 FirstHit.{Ground,Structures,Units,Fuse}.run
 Impact.run
 ```
@@ -158,8 +158,9 @@ Impact.run
 | `Seeker` / `Acquire` / `Recon` | 锁定先结算，制导律只读结果。三个 pass 按 tag 分工：`Seeker` 保持或走记忆（两种弹都走），`Acquire` 查 `top_attack`（自己重挑），`Recon` 查 `drone`（只上报，不挑） |
 | `Guidance.*` | 按制导 tag 一个 pass 一种律，没有 `proj_kind` 分支；无制导的火箭没有这一步，`a_dir` / `a_want` 恒为零。制导律只读锁定结果：`target` / `tgt_mem` / `tgt_vel` / `stare_ok` 由前面的 `Seeker` 一个 pass 定下来 |
 | `Airflow` / `AoA` | 读的都是**同一份 tick 前状态**：`vel` 没有被动过，所以四个力是"同刻求和"，而不是分四步各改一次 `vel`。中间量（`vhat` / `q` / `cl` / `nose`）落在组件里 |
-| `Lift` / `Drag` / `Thrust` / `Gravity` | 四个力 stage **只往 `acc` 里加**，彼此不读对方。顺序因此只决定浮点加法的结合，不是语义。两个推力 stage 不冲突：`Thrust` 问的是"点火窗口开了没有"，游荡弹药没有窗口（`ignite = burn = 0`），由 `Thrust.Commanded` 按速度误差开油门 |
+| `Lift` / `Drag` / `Thrust` / `Gravity` | 四个力 stage **只往 `acc` 里加**，彼此不读对方。顺序因此只决定浮点加法的结合，不是语义 |
 | `Integrate` | 唯一改 `vel` 的地方（子弹除外）：`vel += acc*dt`，再做一次 `maxvel` 归一化，最后把 `(proj_prev, pos)` 这条腿发布给球表。它也是唯一 `sweep.add` 的地方 |
+| `Body` | 游荡弹药的整条飞行链：它没有 `acc` / `a_dir` / `a_want` / `vhat` / `q` / `cl` / `nose`，所以上面七个 stage 一个都不会跑在它身上；它自己的七个 stage 在一 tick 内跑 `Defs.MUNITION_SUBSTEPS` 遍（最硬的模态是俯仰阻尼，90 m/s 上 τ 只有 0.023 s），每一遍都发一条 `sweep.add` |
 | `FirstHit.*` | 每个只做一件事：用 `if (t < first_hit_t)` 写"这条腿最早撞到了什么、在哪"。地面是连续场（整 tick 一次批量采样），建筑是一整格（slab），树干是圆柱，单位是球。**它们什么都不销毁**，所以这四个之间的顺序只决定一次比较的开销 |
 | `Impact` | 唯一的读者。它决定接触的含义（直接命中 + 爆、墙只吃爆、引信按测到的间隙先结掉那颗弹），然后销毁这颗弹。**这是唯一结束一颗弹的地方** |
 

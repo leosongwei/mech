@@ -400,12 +400,31 @@ public static class Components
         // flies at is the terrain's, not a stored one.
         ecs.register("orbit", Kind.F, 3, 0.0);
         ecs.register("orbit_act", Kind.F, 3, 0.0);
-        // The body's attitude, as a unit quaternion (`Quat`).  A round with two
-        // surfaces and no rudder cannot side-slip onto a course: the ailerons roll the
-        // wing's normal onto the lift it was asked for and the pull follows, so where
-        // the wing's top points is a state of its own and not a consequence of what the
-        // guidance asked for this tick (`Systems/Flights/Roll.cs`).
-        ecs.register("att", Kind.F, 4, 0.0);
+        // ---- the body frame (`Core/Aero.cs`, `Systems/Flights/Body.cs`) --------
+        // The loitering munition is the one round on the field whose airframe is a
+        // rigid body: it has an attitude, a rate of its own about three axes, and
+        // three surfaces an autopilot deflects.  Nothing here carries an angle of
+        // attack or a side-slip: those are read off `attitude` and `vel` every step
+        // (`AirData.measure`), because they *are* the difference between where the
+        // nose points and where the air comes from, and a stored copy could disagree
+        // with the two states it is made of.  The network carries none of it either:
+        // what a client needs to draw a round is where it is, where it is going and
+        // how far it has rolled.
+        //
+        // `attitude` is a unit quaternion (`Quat`); `body_rate`, `control`, `torque`
+        // and `acceleration` are one 3-float row each, *indexed by body axis* - row 0
+        // is about the nose (+X), row 1 about the wing's top (+Y), row 2 about the
+        // right wing (+Z).  So `body_rate.y` yaws (-Y swings the nose right),
+        // `body_rate.z` pitches (+Z lifts the nose), `control.y` is the rudder and
+        // `control.z` the elevator.
+        ecs.register("attitude", Kind.F, 4, 0.0);
+        ecs.register("body_rate", Kind.F, 3, 0.0);      // rad/s, body axes
+        ecs.register("control", Kind.F, 3, 0.0);        // aileron, rudder, elevator; -1..1
+        ecs.register("torque", Kind.F, 3, 0.0);         // N·m, body axes, this step's sum
+        ecs.register("acceleration", Kind.F, 3, 0.0);   // m/s², world axes, this step's sum
+        // the guidance's ask, in the units every one of its laws already speaks: a
+        // world-frame acceleration it wants the airframe to be making
+        ecs.register("demand", Kind.F, 3, 0.0);         // m/s², world axes
 
         // ---- airframe ---------------------------------------------------
         // The state one tick of a winged round's flight is made of: an acceleration
@@ -581,13 +600,22 @@ public static class Components
         "acc", "a_dir", "a_want", "vhat", "q", "cl", "nose",
     };
 
-    /// <summary>What a loitering round owns beyond its airframe: the point it was told to
+    /// <summary>What a loitering round owns beyond its round: the point it was told to
     /// circle, the point it circles (`Systems/Flights/Drone.cs`, `Systems/Spacing.cs`),
-    /// and its attitude, which is the one winged kind whose wing cannot be pointed
-    /// anywhere it likes from one tick to the next (`Systems/Flights/Roll.cs`).  The
-    /// scan phase comes from `proj_age` and the height from the terrain, so neither is
-    /// stored.</summary>
-    public static readonly string[] DRONE_COMPS = { "orbit", "orbit_act", "att" };
+    /// and the whole body frame - attitude, rate, the three deflections, and the two
+    /// accumulators a step of its physics sums into (`Core/Aero.cs`,
+    /// `Systems/Flights/Body.cs`).  The scan phase comes from `proj_age` and the height
+    /// from the terrain, so neither is stored.
+    ///
+    /// This set *replaces* `AIRFRAME_EXTRA` rather than extending it, and that is what
+    /// keeps the munition out of the seven flight stages: it owns no `a_dir`, no `a_want`
+    /// and no `acc`, so `AoA`, `Lift`, `Drag`, `Thrust` and `Integrate` match no
+    /// archetype of it and never run for it, without one branch on its kind.</summary>
+    public static readonly string[] MUNITION_COMPS =
+    {
+        "orbit", "orbit_act", "attitude", "body_rate", "control", "torque",
+        "acceleration", "demand",
+    };
 
     public static readonly string[] CANISTER_COMPS = {
         "pos", "vel", "smoke_r", "smoke_t", "smoke_s", "canister",

@@ -58,6 +58,42 @@ public static class Scan
     private static int[] _ids = Array.Empty<int>();
     private static float[] _pts = Array.Empty<float>();
 
+    // the last answered (fov, area -> furthest hull) pair; one head's aperture at a
+    // time, and the answer is a property of the aperture rather than of the world
+    private static float _resolve_max = -1f;
+    private static float _resolve_fov;
+    private static float _resolve_area;
+
+    /// <summary>The furthest any hull can be made out at through this aperture: the
+    /// radius the candidate box actually needs.
+    ///
+    /// The box used to be drawn at the head's `reach`, and for a loitering round that
+    /// is 3 km - a 49 by 49 cell square of the 128 m grid, most of a sector of the
+    /// battlefield - while the area test then threw away everything past 436 m (an
+    /// APC) or 517 m (a mech).  The pull was paid for the whole square and the answer
+    /// came from a corner of it.  At a few dozen rounds that is a rounding error; at
+    /// four hundred in one sky it is the largest single cost of the tick.
+    ///
+    /// `area <= 0` is a head that does not recognise by area at all (a crew, a top
+    /// attack), and those keep the plain reach: their own `sight` is the only range
+    /// there is.</summary>
+    private static float resolve_max(float fov, float area)
+    {
+        if (area <= 0f) return float.MaxValue;
+        if (_resolve_max >= 0f && fov == _resolve_fov && area == _resolve_area)
+            return _resolve_max;
+        float m = 0f;
+        foreach (var unit in Defs.UNIT_DEFS)
+        {
+            float r = Defs.resolve_range(unit.Key, fov, area);
+            if (r > m) m = r;
+        }
+        _resolve_max = m;
+        _resolve_fov = fov;
+        _resolve_area = area;
+        return m;
+    }
+
     /// <summary>The hostile hulls this aperture can make out, written into `into`, and
     /// how many there are.  The five numbers are the head's own (`gaze_eye`, `gaze`,
     /// `gaze_fov`, `gaze_reach`, `gaze_resolve` and its faction); `want` is the type
@@ -71,7 +107,10 @@ public static class Scan
         var grid = world.grid;
         float cos_fov = MathF.Cos(fov);
         var (ci, cj) = grid.cell_of(eye.x, eye.z);
-        int n = grid.box_into(ci, cj, (int)(reach * grid.inv) + 1, ref _ids, ref _pts);
+        // the box is the aperture's own range, not the head's reach: what is past it
+        // could not have been recognised anyway (see `resolve_max`)
+        float box_reach = MathF.Min(reach, resolve_max(fov, resolve));
+        int n = grid.box_into(ci, cj, (int)(box_reach * grid.inv) + 1, ref _ids, ref _pts);
         int found = 0;
         for (int k = 0; k < n && found < into.Length; k++)
         {

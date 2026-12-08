@@ -46,6 +46,7 @@ g.net.send({ t: 'debug_spawn', etype: 3, dist: 400 });
 | `debug_spawn` | `etype`（`3` APC）、`dist`（`800` m）、`angle`（`0`，相对机身朝向）、`faction`（敌方）、`weapons`（可选武器 id 列表） | 在身前 `dist` 米处放一台单位；消息区写 `DEBUG SPAWN <etype>` |
 | `debug_trees` | `dist`（`200` m）、`angle`（`0`）、`radius`（`2` 瓦片）、`forest`（`true` 密林 / `false` 稀疏树） | 在身前长出一片林子，服务端改瓦片并**把同一块矩形发给客户端**重画；消息区写 `DEBUG TREES` |
 | `debug_missile` | `wid`（`4` SACLOS）、`dist`（`2000` m，最小 30）、`angle`（`0`）、`alt`（`2` m，相对于自己的地面）、`speed`（武器自己的巡航速度）、`miss`（`0` m 横向偏移） | 往空中放一发朝你飞来的弹；消息区写 `DEBUG MISSILE <key> <dist> m out` |
+| `debug_swarm` | `n`（`100`，上限 1000）、`dist`（`1200` m）、`spread`（`400` m）、`alt`（`200` m）、`faction`（调用者本方） | 在身前一公里外放一群巡飞弹，已经在巡航速度上、已经各自领了盘旋点，所以这一条量的是飞行与搜索的负载而不是爬升过程；消息区写 `DEBUG SWARM <n> loitering munitions` |
 | `debug_tp` | `dist`（`300` m）、`angle`（`0`） | 把自己沿机身朝向瞬移 `dist` 米，落地高度取地面，**速度清零** |
 | `debug_hurt` | `module`（`1` 躯体）、`amount`（`100`）、`base`（`5000`，打**敌方**指挥部的伤害） | 扣自己的血（按部位），`base` 为真时同时打敌方指挥部 |
 
@@ -133,6 +134,7 @@ g.net.send({ t: 'debug_hurt', base: 3000 });                        // 削敌方
 g.net.send({ t: 'debug_trees', dist: 150, radius: 2 });             // 身前种一片林子
 g.net.send({ t: 'debug_missile', wid: 5, dist: 2000, alt: 40 });    // 一发顶攻来袭
 g.net.send({ t: 'debug_missile', wid: 4, dist: 1800, alt: 250, miss: 400 }); // 一发从旁边过
+g.net.send({ t: 'debug_swarm', n: 400, dist: 900, spread: 500 });   // 四百发巡飞弹压上来
 g.net.send({ t: 'debug_god', on: true });                           // 之后读 g.net.meta.god 确认
 g.net.send({ t: 'respawn' });                                       // 死着的时候立刻回来
 ```

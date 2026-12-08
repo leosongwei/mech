@@ -8,6 +8,7 @@
 // the rendering, the world data, the wire and the audio are below it.
 
 import { GameAudio } from '../audio/index.js';
+import { Perf } from './perf.js';
 import { emptyDraft } from '../shop.js';
 import { HUD } from '../hud/index.js';
 import { Input } from '../input/index.js';
@@ -61,6 +62,7 @@ export class Game {
     this.shake = 0;
     this.sendAcc = 0;
     this.fps = 60;
+    this.perf = new Perf();
     this.lastHpSum = -1;
     this.crosshairs = [null, null];
     this.leads = [];                // target boxes and pre-aim rings, projected

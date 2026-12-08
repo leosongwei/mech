@@ -38,6 +38,30 @@
 | `g.freeCam` | 自由相机（§3） |
 | `g.show` | 模型展示：把一发弹 / 一台车吊在空中（§4） |
 | `g.aim` / `g.lead` / `g.rwr` / `g.beliefs` | 视图系统各自的状态：吸附、预瞄圈、告警器、信念点 |
+| `g.perf` | 帧成本：`report()` 打印帧间隔与被逐 stage 拆开的脚本开销、`line()` 一行、`reset()`、`on = true` 每十秒一行；`hitches` 是每一帧超过 100 ms 的记录（带当时的弹数与车数） |
+
+### 2.1 压测：四百发巡飞弹
+
+```js
+const g = window.__game;
+g.perf.reset();                                    // 从这一刻起算
+g.net.send({ t: 'debug_swarm', n: 400, dist: 900, spread: 500, alt: 220 });
+g.freeCam({ x, y, z, yaw, pitch: -0.25 });         // 或者飞进弹群里
+g.perf.report(['time','input','net','sound','send','own','fx','camera','aim','sense','render']);
+```
+
+两端各有一半读数，缺一半就会读错：
+
+* **客户端**：`g.perf.report()` 的 `frame p50/p99/max` 是浏览器给的间隔，`work` 是十一个
+  stage 的总脚本时间。`work` 只有两三毫秒而 `frame` 二十毫秒，说明瓶颈在浏览器/GPU 而不在
+  这一边的代码。`hitches` 里每一帧都记着当时的 `rounds` / `units`，所以"卡的那一下场上有多少
+  弹"是读出来的，不是猜的。`snapshots` / `gap` 是快照间隔——它涨到几百毫秒而 `frame` 平稳，
+  就是服务端不再发快照（见下一条），不是客户端画不动。
+* **服务端**：`tail -f /tmp/mech-server.log`。`Perf stats` 每分钟一行，`overruns` 是这一分钟
+  里超过 33 ms 的 tick 数、`worst` 是最长的一 tick；`MECH_PROF=1 ./dev.sh start` 会在它下面再
+  印一行 `cost ms/tick:`，按系统排出前八名。四百发在场时的读数：`Recon` 曾 12.5 ms 而
+  `Spacing` 7.1——那是"每发弹每 tick 各扫一遍"和"圆心两两相撞"的既有假设被四百发顶爆，
+  不是飞行模型。
 
 ## 3. 自由相机 `g.freeCam`
 

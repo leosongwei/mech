@@ -59,6 +59,15 @@ function readInput(app) {
 
 function netIn(app) {
   app.net.interpolate(1 - Math.exp(-ctx.dt * 14));
+  // `lastSnap` is the tick of the newest absorbed snapshot, so a change is one
+  // arriving: the interval between two of them is the wire's, and a gap that keeps
+  // growing while the frame time stays flat is the server not sending rather than
+  // the client not drawing (`app/perf.js`).
+  const snap = app.net.lastSnap;
+  if (snap !== app.perf.lastSnap) {
+    app.perf.lastSnap = snap;
+    app.perf.snapshot();
+  }
 }
 
 function sound(app) {
@@ -223,8 +232,17 @@ export function frame(app) {
   const now = performance.now();
   ctx.app = app;
   ctx.now = now;
-  ctx.dt = Math.min(0.1, (now - app.last) / 1000);
+  const interval = now - app.last;
+  ctx.dt = Math.min(0.1, interval / 1000);
   app.last = now;
-  for (const [, stage] of STAGES) stage(app);
+  // Each stage is timed apart so a hitch can be attributed to one of them rather
+  // than to "the client" (`app/perf.js` keeps the ring the HUD cannot).
+  const costs = app.perf.costs;
+  for (let i = 0; i < STAGES.length; i++) {
+    const t0 = performance.now();
+    STAGES[i][1](app);
+    costs[i] = performance.now() - t0;
+  }
+  app.perf.sample(interval, costs, app.net.projectiles.length, app.net.entities.size);
   requestAnimationFrame(() => frame(app));
 }

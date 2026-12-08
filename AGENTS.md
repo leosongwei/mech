@@ -140,6 +140,8 @@ mkdir -p /tmp/tmux-$(id -u) && chmod 700 /tmp/tmux-$(id -u)
 ### 日志
 
 `MECH_LOG_LEVEL` 设定日志详细程度（默认 `INFO`，按需 `DEBUG`）。
+`MECH_PROF=1` 让 `Perf stats` 每分钟多印一行按系统排名的 `cost ms/tick`（前八名）：tick 的总数
+说"慢了"，这一行说"慢在哪"。
 `MECH_DEBUG` 是另一回事：它是开发消息及设置菜单 DEBUG 区块的 websocket
 门控（`dev.sh` 始终设置它）。按每发弹体、每次命中、每次锁定或每 tick
 触发的日志行属于 DEBUG；INFO 是人读的两行：每条进入击杀流的击杀写一行（句式与

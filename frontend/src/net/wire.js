@@ -12,10 +12,16 @@ export const MAGIC_PING = 0x4d454350;  // "MECP": the clock block alone, no rows
 export const FX_STRIDE = 24;           // kind, wid, id, x, y, z, r, flags (+1 pad)
 export const CLOCK = 16;               // magic, tick, echo, tps, loss - both frames
 export const HEADER = 32;              // clock + eight u16 counts
-// a round: id, kind, wid, faction, the shared bit, x, y, z, vx, vy, vz, and one byte
-// of bank - a signed 1.4 deg step, which is what a rolling airframe needs to be drawn
-// and is all the loitering munition has to say about its attitude
+// A round's *key row*: id, kind, wid, faction, the shared bit, x, y, z, vx, vy, vz
+// and one byte of bank - a signed 1.4 deg step, which is what a rolling airframe
+// needs to be drawn and is all the loitering munition has to say about its
+// attitude.  A round this pilot has already been shown travels as a *delta row*
+// instead (`codec.js`): the id, a change mask, and only the fields that moved.
 export const PROJ_STRIDE = 33;
+// Every class block opens with a u16 count of its key rows and one f32 scale per
+// column (`Net/RowCodec.cs`); a table's `cols` is the wire's, so the preamble's
+// width falls out of the row table the block belongs to.
+export const preamble = (cols) => 2 + cols * 4;
 export const BANK_STEPS = Math.PI / 128;
 export const SMOKE_STRIDE = 33;      // one byte of canister flag behind the floats
 export const CONTACT_STRIDE = 6;       // minimap point: x, z, faction, etype

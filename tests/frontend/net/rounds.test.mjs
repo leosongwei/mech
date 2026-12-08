@@ -12,17 +12,21 @@ import test from 'node:test';
 
 import { composeInto, quatEuler, quatSlerp, quatTrack } from '../../../frontend/src/core/math.js';
 import { Rounds } from '../../../frontend/src/net/rounds.js';
-import { PROJ_STRIDE } from '../../../frontend/src/net/wire.js';
+import { preamble, PROJ_STRIDE } from '../../../frontend/src/net/wire.js';
+import { ROUND } from '../../../frontend/src/net/rows.js';
 
 const DRONE = 4;
 const ROCKET = 1;
 const BANK_STEPS = Math.PI / 128;
 
-// One round block, laid out as `Net/Netcode.cs` writes it: 33 B a row.
+// One round block, laid out as `Net/RowCodec.cs` writes it: the preamble (every
+// row below is a key row, so no scale is used), then 33 B a row.
+const PRE = preamble(ROUND.cols);
 function block(rows) {
-  const dv = new DataView(new ArrayBuffer(Math.max(1, rows.length * PROJ_STRIDE)));
+  const dv = new DataView(new ArrayBuffer(PRE + Math.max(0, rows.length) * PROJ_STRIDE));
+  dv.setUint16(0, rows.length, true);
   rows.forEach((r, k) => {
-    const off = k * PROJ_STRIDE;
+    const off = PRE + k * PROJ_STRIDE;
     dv.setUint32(off, r.id, true);
     dv.setUint8(off + 4, r.kind ?? ROCKET);
     dv.setUint8(off + 5, r.wid ?? 9);
@@ -41,8 +45,9 @@ function block(rows) {
 
 function feed(rounds, rows, datalink = false) {
   const dv = block(rows);
-  const end = rounds.absorb(dv, 0, rows.length, datalink);
-  assert.equal(end, rows.length * PROJ_STRIDE);
+  const scales = [dv.getFloat32(2, true), dv.getFloat32(6, true)];
+  const end = rounds.absorb(dv, PRE, rows.length, rows.length, scales, datalink);
+  assert.equal(end, PRE + rows.length * PROJ_STRIDE);
 }
 
 // The rotation a quaternion holds, as the matrix `composeInto` would write for it.

@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { Client } from '../../../frontend/src/net/client.js';
-import { CLASSES, PROJ_TARGET_LINK, ROWS, TARGET_LINK } from '../../../frontend/src/net/rows.js';
+import { CLASSES, PROJ_TARGET_LINK, ROUND, ROWS, TARGET_LINK } from '../../../frontend/src/net/rows.js';
 import { View } from '../../../frontend/src/net/view.js';
-import { BANK_STEPS, CLOCK, HEADER, PROJ_STRIDE } from '../../../frontend/src/net/wire.js';
+import { BANK_STEPS, CLOCK, HEADER, preamble, PROJ_STRIDE } from '../../../frontend/src/net/wire.js';
 
 const SIZE = { u8: 1, u16: 2, u32: 4, f32: 4 };
 
@@ -17,28 +17,48 @@ function fieldOffset(cls, name) {
   throw new Error(`missing field ${name}`);
 }
 
-function writeRow(dv, off, cls, row) {
-  for (const f of CLASSES[cls].fields) {
-    const size = SIZE[f[1]];
-    const count = f[2] || 1;
-    for (let k = 0; k < count; k++) {
-      const value = row[f[0]];
-      const v = Array.isArray(value) ? value[k] : value;
-      if (v === undefined) continue;
-      const at = off + k * size;
-      if (f[1] === 'u8') dv.setUint8(at, v);
-      else if (f[1] === 'u16') dv.setUint16(at, v, true);
-      else if (f[1] === 'u32') dv.setUint32(at, v, true);
-      else dv.setFloat32(at, v, true);
+// One class block, every row whole: the preamble (the key count and one scale per
+// column - unused by a key row), then `id` and the class's fields in their order.
+function writeBlock(dv, off, cls, rows, seed = {}) {
+  // an empty class has no block at all: the header's count alone says so, and the
+  // reader skips it without looking for a preamble
+  if (rows.length === 0) return off;
+  const table = CLASSES[cls];
+  dv.setUint16(off, rows.length, true);
+  off += 2;
+  for (let c = 0; c < table.cols; c++, off += 4) dv.setFloat32(off, 0, true);
+  for (const row of rows) {
+    dv.setUint32(off, row.id, true);
+    off += 4;
+    for (const f of table.fields) {
+      const size = SIZE[f[1]];
+      const count = f[2] || 1;
+      for (let k = 0; k < count; k++) {
+        const value = row[f[0]] ?? seed[f[0]];
+        const v = Array.isArray(value) ? value[k] : value;
+        if (v === undefined) continue;
+        const at = off + k * size;
+        if (f[1] === 'u8') dv.setUint8(at, v);
+        else if (f[1] === 'i8') dv.setInt8(at, v);
+        else if (f[1] === 'u16') dv.setUint16(at, v, true);
+        else if (f[1] === 'u32') dv.setUint32(at, v, true);
+        else dv.setFloat32(at, v, true);
+      }
+      off += size * count;
     }
-    off += size * count;
   }
   return off;
 }
 
+// an empty block writes nothing at all, not even a preamble
+const blockBytes = (n, cls) => (n === 0 ? 0
+  : preamble(cls.cols) + n * cls.bytes);
+
 function snapshot({ mech = [], apc = [], projectiles = [] } = {}) {
-  const bytes = HEADER + mech.length * ROWS[0] + apc.length * ROWS[1]
-    + projectiles.length * PROJ_STRIDE;
+  // every row in these frames is a key row, so a block is its preamble plus whole
+  // rows (`Net/RowCodec.cs`)
+  const bytes = HEADER + blockBytes(mech.length, CLASSES[0]) + blockBytes(apc.length, CLASSES[1])
+    + blockBytes(projectiles.length, ROUND);
   const buf = new ArrayBuffer(bytes);
   const dv = new DataView(buf);
   dv.setUint32(0, 0x4843454d, true); // MECH
@@ -47,8 +67,14 @@ function snapshot({ mech = [], apc = [], projectiles = [] } = {}) {
   dv.setUint16(CLOCK + 2, apc.length, true);
   dv.setUint16(CLOCK + 10, projectiles.length, true);
   let off = HEADER;
-  for (const row of mech) off = writeRow(dv, off, 0, { etype: 3, faction: 1, ...row });
-  for (const row of apc) off = writeRow(dv, off, 1, { etype: 4, faction: 1, ...row });
+  off = writeBlock(dv, off, 0, mech, { etype: 3, faction: 1 });
+  off = writeBlock(dv, off, 1, apc, { etype: 4, faction: 1 });
+  if (projectiles.length > 0) {
+    dv.setUint16(off, projectiles.length, true);   // every round row is a key
+    dv.setFloat32(off + 2, 0, true);               // pos column scale
+    dv.setFloat32(off + 6, 0, true);               // vel column scale
+    off += preamble(ROUND.cols);
+  }
   for (const p of projectiles) {
     dv.setUint32(off, p.id, true);
     dv.setUint8(off + 4, p.kind ?? 2);

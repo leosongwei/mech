@@ -65,8 +65,27 @@ public static class Netcode
     public const int ROW_BASE = 32;
     public const int ROW_STRUCT = 27;
     public const int ROW_SOFT = 22;
-    // a round: id, kind, wid, faction, the shared bit, position, velocity, and the
-    // one byte a rolling round needs - its bank, quantised to 128 steps of 1.4 deg
+    // A round's fields, in wire order, as the residual codec reads them: the id is
+    // the row's key and travels on its own, `pos` and `vel` are the two columns a
+    // frame carries a scale for, and `bank` is the one field only a rolling
+    // airframe fills.  A *key row* is this table raw - the 33 B row the wire
+    // carried before the codec existed - and a *delta row* is the id, a change
+    // mask and the fields that moved (`Net/RowCodec.cs`).
+    public static readonly RowCodec.Field[] ROUND_FIELDS =
+    {
+        new("kind", RowCodec.Ty.U8, 1, -1),
+        new("wid", RowCodec.Ty.U8, 1, -1),
+        new("faction", RowCodec.Ty.U8, 1, -1),
+        new("flags", RowCodec.Ty.U8, 1, -1),
+        new("pos", RowCodec.Ty.F32, 3, 0),
+        new("vel", RowCodec.Ty.F32, 3, 1),
+        new("bank", RowCodec.Ty.I8, 1, -1),
+    };
+    public const int ROUND_COLS = 2;
+    /// <summary>The round block opens with the number of key rows and one scale per
+    /// column (`RowCodec.Block.preamble`).</summary>
+    public const int ROUND_PREAMBLE = 2 + ROUND_COLS * 4;
+    /// <summary>A round's key row: its id plus every field of `ROUND_FIELDS` raw.</summary>
     public const int PROJ_STRIDE = 33;
     /// <summary>Steps a round's bank arrives in: a signed byte of 1.4 deg covers the
     /// full turn, which is finer than a 1.5 m airframe seen from the cockpit can show
@@ -457,6 +476,28 @@ public static class Netcode
         // filtered frame against (nothing on the live server sets it)
         public bool all;
         public readonly HashSet<int> keep = new();
+        // What this connection has been told about, class by class, as the residual
+        // codec holds it: the values the next frame measures its residuals against.
+        // One set per pilot, because it is one per pilot that is decoded.
+        public readonly RowCodec.Block[] units =
+        {
+            new(MECH_FIELDS, MECH_COLS, _gather_mech),
+            new(VEHICLE_FIELDS, VEHICLE_COLS, _gather_vehicle),
+            new(BASE_FIELDS, BASE_COLS, _gather_base),
+            new(STRUCT_FIELDS, STRUCT_COLS, _gather_struct),
+            new(SOFT_FIELDS, SOFT_COLS, _gather_soft),
+        };
+        public readonly RowCodec.Block rounds = new(ROUND_FIELDS, ROUND_COLS, _gather_round);
+
+        /// <summary>Forget every row this pilot has been shown: the next frame is all
+        /// key rows.  A frame that never reached him (a full send queue) leaves his
+        /// rows one frame behind, and a delta against a frame he never saw would put
+        /// every row of it in the wrong place for good.</summary>
+        public void resync()
+        {
+            foreach (var b in units) b.resync();
+            rounds.resync();
+        }
 
         public void at(World world, Player pl)
         {
@@ -638,9 +679,10 @@ public static class Netcode
         // Allocated whole and never pooled: a buffer cannot be returned until
         // the client's writer task has flushed its copy out.
         int nc = contacts is null ? 0 : contacts.Length / CONTACT_STRIDE;
-        int total = HEADER + kp.Count * PROJ_STRIDE + ks.Count * SMOKE_STRIDE
+        int total = HEADER + v.rounds.bound(kp.Count) + ks.Count * SMOKE_STRIDE
                     + nc * CONTACT_STRIDE;
-        for (int c = 0; c < ROWS; c++) total += ku[c].Count * stride_of(c);
+        for (int c = 0; c < ROWS; c++)
+            if (ku[c].Count > 0) total += v.units[c].bound(ku[c].Count);
         var buf = GC.AllocateUninitializedArray<byte>(total);
         var s = buf.AsSpan();
         _clock(s, MAGIC, world.tick, v.echo, Server.TPS_X100, v.loss_x10000);
@@ -650,172 +692,25 @@ public static class Netcode
         _w16(s, CLOCK + 14, nc);
 
         int off = HEADER;
-        var ammo = e.iv("ammo");
-        var mag = e.iv("mag");
-        var wpn = e.uv("weapon");
 
-        // --- mech, 80 B: the one class that is read all the way through -------
-        foreach (int eid in ku[0])
+        // --- the five unit classes, each through the same codec --------------
+        // A class block is its preamble (key count and one scale per column), the
+        // rows this pilot already holds, then a whole row for each entity entering
+        // his tier - so a hull is 80 B on the frame it appears and a few bytes on
+        // every frame after that.
+        for (int c = 0; c < ROWS; c++)
         {
-            var slot = e.slot(eid);
-            if (!slot.ok) continue;
-            var a = slot.a;
-            int r = slot.row;
-            _w32(s, off + 0, (uint)eid);
-            s[off + 4] = _b(a, r, "etype");
-            s[off + 5] = _b(a, r, "faction");
-            s[off + 6] = owner_of(a, r);
-            s[off + 7] = flags_of(a, r, shared_unit(world, v.faction, a, r, eid));
-            _w32(s, off + 8, _tid(_i(a, r, "target")));
-            _wf(s, off + 12, _f(a, r, "pos", 0));
-            _wf(s, off + 16, _f(a, r, "pos", 1));
-            _wf(s, off + 20, _f(a, r, "pos", 2));
-            _wf(s, off + 24, _f(a, r, "yaw"));
-            _wf(s, off + 28, _f(a, r, "pitch"));
-            _wf(s, off + 32, _f(a, r, "turret_yaw"));
-            _wf(s, off + 36, _f(a, r, "leg_yaw"));
-            // the velocity the hull is *actually* moving at (`vel`, not
-            // `vel_cmd`): a hull following a slope has a vy
-            _wf(s, off + 40, _f(a, r, "vel", 0));
-            _wf(s, off + 44, _f(a, r, "vel", 1));
-            _wf(s, off + 48, _f(a, r, "vel", 2));
-            _w16(s, off + 52, _u16(_f(a, r, "hp")));
-            _w16(s, off + 54, _u16(_f(a, r, "arm_hp", 0)));
-            _w16(s, off + 56, _u16(_f(a, r, "arm_hp", 1)));
-            // the two-slot counters (`ammo` / `mag` are ints, `weapon` a byte,
-            // two arms each) go through the views, which answer the default for
-            // a hull that has no arms
-            _w16(s, off + 58, _u16(ammo.get(eid, 0)));
-            _w16(s, off + 60, _u16(ammo.get(eid, 1)));
-            _w16(s, off + 62, _u16(mag.get(eid, 0)));
-            _w16(s, off + 64, _u16(mag.get(eid, 1)));
-            _w16(s, off + 66, wpn.get(eid, 0));
-            _w16(s, off + 68, wpn.get(eid, 1));
-            // where the crew is looking; `yaw` / `pitch` above are the laid gun
-            _wf(s, off + 70, _f(a, r, "sight_yaw"));
-            _wf(s, off + 74, _f(a, r, "sight_pitch"));
-            // where the crew's *aperture* points, which for a mech crew is a
-            // different bearing from the gun's head above (`Systems/AI/Watch.cs`).
-            // A hull with no crew has no aperture: its eyes are its gun, so the
-            // gun's line is written and no client has to ask which it is looking at
-            _w16(s, off + 78, _angle(a.has("gaze_yaw") ? _f(a, r, "gaze_yaw")
-                                                      : _f(a, r, "sight_yaw")));
-            off += ROW_MECH;
+            if (ku[c].Count > 0) v.units[c].encode(world, v.faction, ku[c], buf, ref off);
+            else v.units[c].empty();
         }
 
-        // --- apc, 52 B: turret and velocity, no arms and no sight head -------
-        foreach (int eid in ku[1])
-        {
-            var slot = e.slot(eid);
-            if (!slot.ok) continue;
-            var a = slot.a;
-            int r = slot.row;
-            _w32(s, off + 0, (uint)eid);
-            s[off + 4] = _b(a, r, "etype");
-            s[off + 5] = _b(a, r, "faction");
-            s[off + 6] = owner_of(a, r);
-            s[off + 7] = flags_of(a, r, shared_unit(world, v.faction, a, r, eid));
-            _w32(s, off + 8, _tid(_i(a, r, "target")));
-            _wf(s, off + 12, _f(a, r, "pos", 0));
-            _wf(s, off + 16, _f(a, r, "pos", 1));
-            _wf(s, off + 20, _f(a, r, "pos", 2));
-            _wf(s, off + 24, _f(a, r, "yaw"));
-            _wf(s, off + 28, _f(a, r, "pitch"));
-            _wf(s, off + 32, _f(a, r, "turret_yaw"));
-            _wf(s, off + 36, _f(a, r, "vel", 0));
-            _wf(s, off + 40, _f(a, r, "vel", 1));
-            _wf(s, off + 44, _f(a, r, "vel", 2));
-            _w16(s, off + 48, _u16(_f(a, r, "hp")));
-            _w16(s, off + 50, _angle(a.has("gaze_yaw") ? _f(a, r, "gaze_yaw")
-                                                       : _f(a, r, "turret_yaw")));
-            off += ROW_VEHICLE;
-        }
-
-        // --- command base, 32 B: a body, its gun, one hp pool ----------------
-        foreach (int eid in ku[2])
-        {
-            var slot = e.slot(eid);
-            if (!slot.ok) continue;
-            var a = slot.a;
-            int r = slot.row;
-            _w32(s, off + 0, (uint)eid);
-            s[off + 4] = _b(a, r, "etype");
-            s[off + 5] = _b(a, r, "faction");
-            _wf(s, off + 6, _f(a, r, "pos", 0));
-            _wf(s, off + 10, _f(a, r, "pos", 1));
-            _wf(s, off + 14, _f(a, r, "pos", 2));
-            _wf(s, off + 18, _f(a, r, "yaw"));
-            _wf(s, off + 22, _f(a, r, "pitch"));
-            _wf(s, off + 26, _f(a, r, "turret_yaw"));
-            _w16(s, off + 30, _u16(_f(a, r, "hp")));
-            off += ROW_BASE;
-        }
-
-        // --- wreck / bunker, 27 B: a body, a heading, what it used to be -----
-        foreach (int eid in ku[3])
-        {
-            var slot = e.slot(eid);
-            if (!slot.ok) continue;
-            var a = slot.a;
-            int r = slot.row;
-            _w32(s, off + 0, (uint)eid);
-            s[off + 4] = _b(a, r, "etype");
-            s[off + 5] = _b(a, r, "faction");
-            s[off + 6] = flags_of(a, r);        // bits 4-5: what the hulk was
-            _wf(s, off + 7, _f(a, r, "pos", 0));
-            _wf(s, off + 11, _f(a, r, "pos", 1));
-            _wf(s, off + 15, _f(a, r, "pos", 2));
-            _wf(s, off + 19, _f(a, r, "yaw"));
-            _wf(s, off + 23, _f(a, r, "leg_yaw"));   // a mech hulk keeps its feet
-            off += ROW_STRUCT;
-        }
-
-        // --- infantry / civilian / corpse, 22 B: a point and a heading -------
-        foreach (int eid in ku[4])
-        {
-            var slot = e.slot(eid);
-            if (!slot.ok) continue;
-            var a = slot.a;
-            int r = slot.row;
-            _w32(s, off + 0, (uint)eid);
-            s[off + 4] = _b(a, r, "etype");
-            s[off + 5] = _b(a, r, "faction");
-            _wf(s, off + 6, _f(a, r, "pos", 0));
-            _wf(s, off + 10, _f(a, r, "pos", 1));
-            _wf(s, off + 14, _f(a, r, "pos", 2));
-            _wf(s, off + 18, _f(a, r, "yaw"));
-            off += ROW_SOFT;
-        }
-
-        foreach (int eid in kp)
-        {
-            var slot = e.slot(eid);
-            if (!slot.ok) continue;
-            var a = slot.a;
-            int r = slot.row;
-            _w32(s, off + 0, (uint)eid);
-            s[off + 4] = _b(a, r, "proj_kind");
-            s[off + 5] = _b(a, r, "proj_wid");
-            s[off + 6] = _b(a, r, "faction");
-            int kind = _b(a, r, "proj_kind");
-            // bit0 asks one question of every round with an airframe: is this one
-            // ours, or has a receiver on our side placed it
-            bool own = _b(a, r, "faction") == v.faction;
-            bool shared = own
-                          || (kind != Defs.PROJ_BULLET
-                              && Systems.Datalink.missile_known(world, v.faction, eid));
-            s[off + 7] = shared ? (byte)1 : (byte)0; // bit0: shared round observation
-            _wf(s, off + 8, _f(a, r, "pos", 0));
-            _wf(s, off + 12, _f(a, r, "pos", 1));
-            _wf(s, off + 16, _f(a, r, "pos", 2));
-            _wf(s, off + 20, _f(a, r, "vel", 0));
-            _wf(s, off + 24, _f(a, r, "vel", 1));
-            _wf(s, off + 28, _f(a, r, "vel", 2));
-            // the loitering munition is the one round whose wing leans - everything
-            // else flies with its wings where the demand puts them and is drawn so
-            s[off + 32] = kind == Defs.PROJ_DRONE ? _bank_byte(a, r) : (byte)0;
-            off += PROJ_STRIDE;
-        }
+        // --- rounds: the residual codec's own block --------------------------
+        // The preamble (key count and one scale per column), then a delta row for
+        // every round this pilot has already been shown, then a key row for each
+        // one he has not.  A round that leaves the frame leaves the baseline with
+        // it, on both sides, so a re-entering one is a key row again.
+        if (kp.Count > 0) v.rounds.encode(world, v.faction, kp, buf, ref off);
+        else v.rounds.empty();
 
         foreach (int eid in ks)
         {
@@ -835,9 +730,228 @@ public static class Netcode
             s[off + 32] = (byte)(a.has("canister") ? 1 : 0);
             off += SMOKE_STRIDE;
         }
-        if (nc > 0) contacts!.CopyTo(s[off..]);
-        return buf;
+        if (nc > 0) { contacts!.CopyTo(s[off..]); off += nc * CONTACT_STRIDE; }
+        // the buffer was sized for the worst case - every round as a key row - and
+        // a frame of deltas is a fraction of that
+        return off == buf.Length ? buf : buf[..off];
     }
+
+    /// <summary>One round's values, as `ROUND_FIELDS` declares them: the four
+    /// integer columns (the shared bit is decided here, for the pilot the frame is
+    /// being written for), then `pos`, `vel` and the bank a rolling airframe leans
+    /// with.  This is the whole of what the codec is told about a round.</summary>
+    private static void _gather_round(World world, int eid, int viewer,
+                                      float[] f, uint[] u)
+    {
+        var slot = world.ecs.slot(eid);
+        if (!slot.ok) { Array.Clear(f); Array.Clear(u); return; }
+        var a = slot.a;
+        int r = slot.row;
+        int kind = _b(a, r, "proj_kind");
+        int faction = _b(a, r, "faction");
+        // bit0 asks one question of every round with an airframe: is this one ours,
+        // or has a receiver on our side placed it
+        bool shared = faction == viewer
+                      || (kind != Defs.PROJ_BULLET
+                          && Systems.Datalink.missile_known(world, viewer, eid));
+        u[0] = (uint)kind;
+        u[1] = _b(a, r, "proj_wid");
+        u[2] = (uint)faction;
+        u[3] = shared ? 1u : 0u;
+        u[4] = kind == Defs.PROJ_DRONE ? _bank_byte(a, r) : 0u;
+        // the loitering munition is the one round whose wing leans - everything else
+        // flies with its wings where the demand puts them and is drawn so
+        f[0] = _f(a, r, "pos", 0);
+        f[1] = _f(a, r, "pos", 1);
+        f[2] = _f(a, r, "pos", 2);
+        f[3] = _f(a, r, "vel", 0);
+        f[4] = _f(a, r, "vel", 1);
+        f[5] = _f(a, r, "vel", 2);
+    }
+
+
+    // The five unit classes as tables: a row is these fields in this order, and the
+    // fourth element of a float picks the scale column it is quantised with - the
+    // position, the velocity, the hull's own angles and (on a mech) the sight's.
+    // The order is the row that class has always travelled in, so a key row is the
+    // row `snapshot_bytes` wrote before the codec existed.
+    public static readonly RowCodec.Field[] MECH_FIELDS =
+    {
+        new("etype", RowCodec.Ty.U8, 1, -1),
+        new("faction", RowCodec.Ty.U8, 1, -1),
+        new("owner", RowCodec.Ty.U8, 1, -1),
+        new("flags", RowCodec.Ty.U8, 1, -1),
+        new("target", RowCodec.Ty.U32, 1, -1),
+        new("pos", RowCodec.Ty.F32, 3, 0),
+        new("yaw", RowCodec.Ty.F32, 1, 2),
+        new("pitch", RowCodec.Ty.F32, 1, 2),
+        new("turret_yaw", RowCodec.Ty.F32, 1, 2),
+        new("leg_yaw", RowCodec.Ty.F32, 1, 2),
+        new("vel", RowCodec.Ty.F32, 3, 1),
+        new("hp", RowCodec.Ty.U16, 1, -1),
+        new("arm_hp", RowCodec.Ty.U16, 2, -1),
+        new("ammo", RowCodec.Ty.U16, 2, -1),
+        new("mag", RowCodec.Ty.U16, 2, -1),
+        new("weapon", RowCodec.Ty.U16, 2, -1),
+        new("sight_yaw", RowCodec.Ty.F32, 1, 3),
+        new("sight_pitch", RowCodec.Ty.F32, 1, 3),
+        new("gaze", RowCodec.Ty.U16, 1, -1),
+    };
+    public const int MECH_COLS = 4;
+
+    public static readonly RowCodec.Field[] VEHICLE_FIELDS =
+    {
+        new("etype", RowCodec.Ty.U8, 1, -1),
+        new("faction", RowCodec.Ty.U8, 1, -1),
+        new("owner", RowCodec.Ty.U8, 1, -1),
+        new("flags", RowCodec.Ty.U8, 1, -1),
+        new("target", RowCodec.Ty.U32, 1, -1),
+        new("pos", RowCodec.Ty.F32, 3, 0),
+        new("yaw", RowCodec.Ty.F32, 1, 2),
+        new("pitch", RowCodec.Ty.F32, 1, 2),
+        new("turret_yaw", RowCodec.Ty.F32, 1, 2),
+        new("vel", RowCodec.Ty.F32, 3, 1),
+        new("hp", RowCodec.Ty.U16, 1, -1),
+        new("gaze", RowCodec.Ty.U16, 1, -1),
+    };
+    public const int VEHICLE_COLS = 3;
+
+    public static readonly RowCodec.Field[] BASE_FIELDS =
+    {
+        new("etype", RowCodec.Ty.U8, 1, -1),
+        new("faction", RowCodec.Ty.U8, 1, -1),
+        new("pos", RowCodec.Ty.F32, 3, 0),
+        new("yaw", RowCodec.Ty.F32, 1, 1),
+        new("pitch", RowCodec.Ty.F32, 1, 1),
+        new("turret_yaw", RowCodec.Ty.F32, 1, 1),
+        new("hp", RowCodec.Ty.U16, 1, -1),
+    };
+    public const int BASE_COLS = 2;
+
+    public static readonly RowCodec.Field[] STRUCT_FIELDS =
+    {
+        new("etype", RowCodec.Ty.U8, 1, -1),
+        new("faction", RowCodec.Ty.U8, 1, -1),
+        new("flags", RowCodec.Ty.U8, 1, -1),
+        new("pos", RowCodec.Ty.F32, 3, 0),
+        new("yaw", RowCodec.Ty.F32, 1, 1),
+        new("leg_yaw", RowCodec.Ty.F32, 1, 1),
+    };
+    public const int STRUCT_COLS = 2;
+
+    public static readonly RowCodec.Field[] SOFT_FIELDS =
+    {
+        new("etype", RowCodec.Ty.U8, 1, -1),
+        new("faction", RowCodec.Ty.U8, 1, -1),
+        new("pos", RowCodec.Ty.F32, 3, 0),
+        new("yaw", RowCodec.Ty.F32, 1, 1),
+    };
+    public const int SOFT_COLS = 2;
+
+    /// <summary>One class's values, as `MECH_FIELDS` and its siblings declare them:
+    /// the row a client decodes, and the baseline the next frame is measured against.</summary>
+    private static void _gather_unit(World world, int eid, int viewer, int cls,
+                                     float[] f, uint[] u)
+    {
+        var slot = world.ecs.slot(eid);
+        if (!slot.ok) { Array.Clear(f); Array.Clear(u); return; }
+        var a = slot.a;
+        int r = slot.row;
+        var e = world.ecs;
+        int fi = 0;
+        void F(float x) => f[fi++] = x;
+        switch (cls)
+        {
+            case 0:
+                {
+                    u[0] = _b(a, r, "etype");
+                    u[1] = _b(a, r, "faction");
+                    u[2] = owner_of(a, r);
+                    u[3] = flags_of(a, r, shared_unit(world, viewer, a, r, eid));
+                    u[4] = _tid(_i(a, r, "target"));
+                    F(_f(a, r, "pos", 0)); F(_f(a, r, "pos", 1)); F(_f(a, r, "pos", 2));
+                    F(_f(a, r, "yaw")); F(_f(a, r, "pitch"));
+                    F(_f(a, r, "turret_yaw")); F(_f(a, r, "leg_yaw"));
+                    // the velocity the hull is *actually* moving at (`vel`, not
+                    // `vel_cmd`): a hull following a slope has a vy
+                    F(_f(a, r, "vel", 0)); F(_f(a, r, "vel", 1)); F(_f(a, r, "vel", 2));
+                    int hp = _u16(_f(a, r, "hp"));
+                    u[5] = (uint)hp;
+                    u[6] = (uint)_u16(_f(a, r, "arm_hp", 0));
+                    u[7] = (uint)_u16(_f(a, r, "arm_hp", 1));
+                    // the two-slot counters go through the views, which answer the
+                    // default for a hull that has no arms
+                    var ammo = e.iv("ammo");
+                    var mag = e.iv("mag");
+                    var wpn = e.uv("weapon");
+                    u[8] = (uint)_u16(ammo.get(eid, 0));
+                    u[9] = (uint)_u16(ammo.get(eid, 1));
+                    u[10] = (uint)_u16(mag.get(eid, 0));
+                    u[11] = (uint)_u16(mag.get(eid, 1));
+                    u[12] = wpn.get(eid, 0);
+                    u[13] = wpn.get(eid, 1);
+                    // where the crew is looking; `yaw` / `pitch` above are the laid gun
+                    F(_f(a, r, "sight_yaw")); F(_f(a, r, "sight_pitch"));
+                    // where the crew's *aperture* points, which for a mech crew is a
+                    // different bearing from the gun's head (`Systems/AI/Watch.cs`).
+                    // A hull with no crew has no aperture: its eyes are its gun
+                    u[14] = (uint)_angle(a.has("gaze_yaw") ? _f(a, r, "gaze_yaw")
+                                                           : _f(a, r, "sight_yaw"));
+                }
+                break;
+            case 1:
+                {
+                    u[0] = _b(a, r, "etype");
+                    u[1] = _b(a, r, "faction");
+                    u[2] = owner_of(a, r);
+                    u[3] = flags_of(a, r, shared_unit(world, viewer, a, r, eid));
+                    u[4] = _tid(_i(a, r, "target"));
+                    F(_f(a, r, "pos", 0)); F(_f(a, r, "pos", 1)); F(_f(a, r, "pos", 2));
+                    F(_f(a, r, "yaw")); F(_f(a, r, "pitch")); F(_f(a, r, "turret_yaw"));
+                    F(_f(a, r, "vel", 0)); F(_f(a, r, "vel", 1)); F(_f(a, r, "vel", 2));
+                    u[5] = (uint)_u16(_f(a, r, "hp"));
+                    u[6] = (uint)_angle(a.has("gaze_yaw") ? _f(a, r, "gaze_yaw")
+                                                          : _f(a, r, "turret_yaw"));
+                }
+                break;
+            case 2:
+                {
+                    u[0] = _b(a, r, "etype");
+                    u[1] = _b(a, r, "faction");
+                    F(_f(a, r, "pos", 0)); F(_f(a, r, "pos", 1)); F(_f(a, r, "pos", 2));
+                    F(_f(a, r, "yaw")); F(_f(a, r, "pitch")); F(_f(a, r, "turret_yaw"));
+                    u[2] = (uint)_u16(_f(a, r, "hp"));
+                }
+                break;
+            case 3:
+                {
+                    u[0] = _b(a, r, "etype");
+                    u[1] = _b(a, r, "faction");
+                    u[2] = flags_of(a, r);          // bits 4-5: what the hulk was
+                    F(_f(a, r, "pos", 0)); F(_f(a, r, "pos", 1)); F(_f(a, r, "pos", 2));
+                    F(_f(a, r, "yaw")); F(_f(a, r, "leg_yaw"));   // a mech hulk keeps its feet
+                }
+                break;
+            default:
+                {
+                    u[0] = _b(a, r, "etype");
+                    u[1] = _b(a, r, "faction");
+                    F(_f(a, r, "pos", 0)); F(_f(a, r, "pos", 1)); F(_f(a, r, "pos", 2));
+                    F(_f(a, r, "yaw"));
+                }
+                break;
+        }
+    }
+    private static void _gather_mech(World w, int eid, int viewer, float[] f, uint[] u)
+        => _gather_unit(w, eid, viewer, 0, f, u);
+    private static void _gather_vehicle(World w, int eid, int viewer, float[] f, uint[] u)
+        => _gather_unit(w, eid, viewer, 1, f, u);
+    private static void _gather_base(World w, int eid, int viewer, float[] f, uint[] u)
+        => _gather_unit(w, eid, viewer, 2, f, u);
+    private static void _gather_struct(World w, int eid, int viewer, float[] f, uint[] u)
+        => _gather_unit(w, eid, viewer, 3, f, u);
+    private static void _gather_soft(World w, int eid, int viewer, float[] f, uint[] u)
+        => _gather_unit(w, eid, viewer, 4, f, u);
 
     // ------------------------------------------------------------------
     // meta
@@ -880,7 +994,18 @@ public static class Netcode
         };
     }
 
-    public static Dictionary<string, object?> meta_payload(World world, Player pl)
+    /// <summary>What the last meta frame told this pilot about the towns.  The bar
+    /// of a town under attack is the list's only moving part; the places, the names
+    /// and (most frames) the owners are still.</summary>
+    public sealed class MetaMemo
+    {
+        public bool primed;
+        public int[] owner = Array.Empty<int>();
+        public float[] progress = Array.Empty<float>();
+    }
+
+    public static Dictionary<string, object?> meta_payload(World world, Player pl,
+                                                           MetaMemo? memo = null)
     {
         var e = world.ecs;
         bool mech_ok = e.is_alive(pl.mech);
@@ -949,13 +1074,32 @@ public static class Netcode
                 });
             }
         }
-        var towns = new List<object?>(world.towns.Count);
-        foreach (var t in world.towns)
+        // The town list is the largest thing in a meta frame and almost the stillest:
+        // a place and a name never change, an owner changes when a town falls, and
+        // only a town being fought over moves its bar.  So the frame carries the
+        // changes, indexed by the town's place in the init payload's own list, and
+        // the client merges them into what it already has.
+        var towns = new List<object?>();
+        memo ??= new MetaMemo();
+        if (memo.owner.Length != world.towns.Count)
+        {
+            memo.owner = new int[world.towns.Count];
+            memo.progress = new float[world.towns.Count];
+            memo.primed = false;
+        }
+        for (int i = 0; i < world.towns.Count; i++)
+        {
+            var t = world.towns[i];
+            float prog = _r(t.progress, 2);
+            if (memo.primed && memo.owner[i] == t.owner && memo.progress[i] == prog) continue;
+            memo.owner[i] = t.owner;
+            memo.progress[i] = prog;
             towns.Add(new Dictionary<string, object?>
             {
-                ["x"] = t.x, ["z"] = t.z, ["owner"] = t.owner,
-                ["progress"] = _r(t.progress, 2), ["name"] = t.name,
+                ["i"] = i, ["owner"] = t.owner, ["progress"] = prog,
             });
+        }
+        memo.primed = true;
         return new Dictionary<string, object?>
         {
             ["t"] = "meta",

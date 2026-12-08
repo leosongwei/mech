@@ -10,12 +10,28 @@ import { TICK_HZ } from '../core/config.js';
 import { decodeFx, isFxFrame, isPingFrame, readClock, setBuffer } from './wire.js';
 import { View } from './view.js';
 
+// Towns travel as changes - `{ i, owner, progress }`, indexed by the town's place in
+// the init payload's own list - because the places and the names never change and
+// only a town being fought over moves its bar (`Netcode.meta_payload`).  The merged
+// list is what the HUD and the minimap read, so they read it as they always have.
+function mergeTowns(client, msg) {
+  if (!Array.isArray(msg.towns)) return;
+  for (const t of msg.towns) {
+    const home = client.init?.towns?.[t.i] || {};
+    client.towns[t.i] = {
+      x: home.x, z: home.z, name: home.name, owner: t.owner, progress: t.progress,
+    };
+  }
+  msg.towns = client.towns;
+}
+
 export class Client {
   constructor(url) {
     this.url = url;
     this.ws = null;
     this.view = new View();
     this.meta = null;
+    this.towns = [];            // the town list, merged out of the changes meta carries
     this.init = null;
     this.onFx = null;
     this.onMessage = null;
@@ -61,6 +77,7 @@ export class Client {
             this.ready = true;
             resolve(msg);
           } else if (msg.t === 'meta') {
+            mergeTowns(this, msg);
             this.meta = msg;
           } else if (msg.t === 'fx') {
             if (this.onFx) this.onFx(msg.events);

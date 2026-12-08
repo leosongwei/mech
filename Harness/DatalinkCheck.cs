@@ -91,8 +91,8 @@ public static class DatalinkCheck
              union && lost, ref bad);
 
         var view = new Netcode.SnapshotView { faction = Defs.FACTION_RED, x = tp.x, z = tp.z };
-        byte[] hidden = Netcode.snapshot_bytes(world, view);
-        bool no_row = FindUnit(hidden, target) < 0;
+        byte[] hidden = Frame(world, view);
+        bool no_row = FindUnit(view, hidden, target) < 0;
         byte[] contacts = Netcode.contacts_bytes(world, Defs.FACTION_RED);
         // the snapshot is an eye and drops it; the minimap is the side's memory and keeps it,
         // at the place it was last seen, marked stale (`CONTACT_STALE`)
@@ -105,8 +105,8 @@ public static class DatalinkCheck
 
         e.delete_now(puff);
         world.update(DT);
-        byte[] shown = Netcode.snapshot_bytes(world, view);
-        int row = FindUnit(shown, target);
+        byte[] shown = Frame(world, view);
+        int row = FindUnit(view, shown, target);
         bool linked_row = row >= 0 && (shown[row + 5] & (1 << 6)) != 0;
         bool linked_contact = HasContact(Netcode.contacts_bytes(world, Defs.FACTION_RED),
                                          Defs.ETYPE_APC, Defs.FACTION_BLUE, stale: false);
@@ -116,8 +116,8 @@ public static class DatalinkCheck
         int friendly = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_RED, tp.x + 80f, tp.z + 80f,
                                         weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
         world.update(DT);
-        byte[] allies = Netcode.snapshot_bytes(world, view);
-        int fr = FindUnit(allies, friendly);
+        byte[] allies = Frame(world, view);
+        int fr = FindUnit(view, allies, friendly);
         bool ally_link = fr >= 0 && (allies[fr + 5] & (1 << 6)) != 0;
         Line("friendly", $"row {fr >= 0}, shared position bit {ally_link}", ally_link, ref bad);
 
@@ -129,8 +129,8 @@ public static class DatalinkCheck
                                         new Vec3(-200f, 0f, 0f), 5f, -1);
         world.update(DT);
         bool missile_link = Datalink.missile_known(world, Defs.FACTION_RED, missile);
-        byte[] missileFrame = Netcode.snapshot_bytes(world, view);
-        int pr = FindProjectile(missileFrame, missile);
+        byte[] missileFrame = Frame(world, view);
+        int pr = FindProjectile(view, missileFrame, missile);
         bool missile_bit = pr >= 0 && (missileFrame[pr + 7] & 1) != 0;
         Line("missile", $"observed {missile_link}, wire bit {missile_bit}", missile_link && missile_bit, ref bad);
 
@@ -151,8 +151,8 @@ public static class DatalinkCheck
         world.update(DT);
         bool loiter_link = Datalink.missile_known(world, Defs.FACTION_RED, loiter);
         bool away_link = Datalink.missile_known(world, Defs.FACTION_RED, away);
-        byte[] loiterFrame = Netcode.snapshot_bytes(world, view);
-        int lr = FindProjectile(loiterFrame, loiter);
+        byte[] loiterFrame = Frame(world, view);
+        int lr = FindProjectile(view, loiterFrame, loiter);
         bool loiter_bit = lr >= 0 && (loiterFrame[lr + 7] & 1) != 0;
         Line("munition", $"closing {loiter_link}, wire bit {loiter_bit}, opening {away_link}",
              loiter_link && loiter_bit && !away_link, ref bad);
@@ -171,8 +171,8 @@ public static class DatalinkCheck
         world.update(DT);
         bool rocket_link = Datalink.missile_known(world, Defs.FACTION_RED, rocket);
         bool rocket_away = Datalink.missile_known(world, Defs.FACTION_RED, rocketAway);
-        byte[] rocketFrame = Netcode.snapshot_bytes(world, view);
-        int rr = FindProjectile(rocketFrame, rocket);
+        byte[] rocketFrame = Frame(world, view);
+        int rr = FindProjectile(view, rocketFrame, rocket);
         bool rocket_bit = rr >= 0 && (rocketFrame[rr + 7] & 1) != 0;
         Line("rocket", $"closing {rocket_link}, wire bit {rocket_bit}, opening {rocket_away}",
              rocket_link && rocket_bit && !rocket_away, ref bad);
@@ -560,7 +560,7 @@ public static class DatalinkCheck
         bool on_map = HasContact(contacts, Defs.ETYPE_APC, Defs.FACTION_BLUE, stale: true);
         var mark = ContactAt(contacts, Defs.ETYPE_APC, Defs.FACTION_BLUE);
         bool at_last_place = mark.x >= 0f && MathUtil.dist2d(mark.x, mark.z, tp0.x, tp0.z) < 40f;
-        bool off_snapshot = FindUnit(Netcode.snapshot_bytes(world, view), target) < 0;
+        bool off_snapshot = FindUnit(view, Frame(world, view), target) < 0;
         // ...and thirty seconds of nobody looking: the row goes, and the rounds on it die
         // with it - a contact that is forgotten is a contact whose entry, and whose list,
         // the side no longer has
@@ -791,33 +791,51 @@ public static class DatalinkCheck
         }
     }
 
-    private static int FindUnit(byte[] buf, int id)
+    /// <summary>Where one unit's row starts in a frame.  A delta row is as wide as
+    /// the fields that changed (`Net/RowCodec.cs`), so the block is walked with the
+    /// codec's own measure; every frame this asks about comes from `Frame`, which
+    /// resyncs first and so travels as key rows with their fixed widths.</summary>
+    private static int FindUnit(Netcode.SnapshotView view, byte[] buf, int id)
     {
         int off = Netcode.HEADER;
         for (int c = 0; c < Netcode.ROWS; c++)
         {
             int n = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(Netcode.CLOCK + c * 2));
-            int stride = Netcode.stride_of(c);
-            for (int k = 0; k < n; k++, off += stride)
-                if (BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(off)) == (uint)id)
-                    return off;
+            int next = view.units[c].skip(buf, off, n);
+            for (int k = 0, at = off; k < n; k++, at += Netcode.stride_of(c))
+                if (BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(at)) == (uint)id)
+                    return at;
+            off = next;
         }
         return -1;
     }
 
-    private static int FindProjectile(byte[] buf, int id)
+    /// <summary>Where one round's row starts in a frame.  A delta row is as wide as
+    /// the fields that changed (`Net/RowCodec.cs`), so a check that points at a row's
+    /// own bytes reads a frame of key rows - the frame a pilot gets when he has been
+    /// told nothing yet, which `Frame` below guarantees by resyncing first.</summary>
+    private static int FindProjectile(Netcode.SnapshotView view, byte[] buf, int id)
     {
         int off = Netcode.HEADER;
         for (int c = 0; c < Netcode.ROWS; c++)
         {
             int n = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(Netcode.CLOCK + c * 2));
-            off += n * Netcode.stride_of(c);
+            off = view.units[c].skip(buf, off, n);
         }
         int np = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(Netcode.CLOCK + 10));
+        off += Netcode.ROUND_PREAMBLE;
         for (int k = 0; k < np; k++, off += Netcode.PROJ_STRIDE)
             if (BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(off)) == (uint)id)
                 return off;
         return -1;
+    }
+
+    /// <summary>One frame as a pilot who knows nothing yet would receive it: every
+    /// round whole, so the row bytes can be pointed at by id.</summary>
+    private static byte[] Frame(World world, Netcode.SnapshotView view)
+    {
+        view.rounds.resync();
+        return Netcode.snapshot_bytes(world, view);
     }
 
     private static int UnitCount(byte[] buf, int cls) =>

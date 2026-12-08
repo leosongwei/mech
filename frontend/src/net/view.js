@@ -9,9 +9,11 @@
 // past it at its own velocity (`rounds.js`), because a round is never drawn late.
 
 import { wrapPi } from '../core/math.js';
-import { CLASSES, decodeRow, measureAccel, newEntity, resetRow, ROWS } from './rows.js';
+import { readFields } from './codec.js';
+import { applyRow, CLASSES, measureAccel, newEntity, newValues, resetRow, ROUND } from './rows.js';
 import { Rounds } from './rounds.js';
-import { CLOCK, CONTACT_QUANT, CONTACT_STRIDE, HEADER, SMOKE_STRIDE, setBuffer } from './wire.js';
+import { CLOCK, CONTACT_QUANT, CONTACT_STRIDE, HEADER, preamble, SMOKE_STRIDE,
+  setBuffer } from './wire.js';
 
 export class View {
   constructor() {
@@ -37,8 +39,18 @@ export class View {
     this.seq += 1;
     const gen = ++this.gen;
     let off = HEADER;
+    // Each class block is its own preamble (how many of its rows are key rows, and
+    // one scale per column) behind `count` rows: deltas for the entities this client
+    // already holds, then a whole row for each one it does not (`codec.js`).
     for (let cls = 0; cls < CLASSES.length; cls++) {
       const n = dv.getUint16(CLOCK + cls * 2, true);
+      if (n === 0) continue;
+      const table = CLASSES[cls];
+      const keys = dv.getUint16(off, true);
+      const scales = new Array(table.cols);
+      for (let c = 0; c < table.cols; c++) scales[c] = dv.getFloat32(off + 2 + c * 4, true);
+      off += preamble(table.cols);
+      const firstKey = n - keys;
       for (let k = 0; k < n; k++) {
         const id = dv.getUint32(off, true);
         let e = this.entities.get(id);
@@ -46,27 +58,32 @@ export class View {
           e = newEntity(id);
           this.entities.set(id, e);
         }
+        // a row is decoded into a holder shaped like its class's table, and that
+        // holder is the baseline: the class never changes inside a round, but an id
+        // handed back to the next round does
+        if (e.cls !== cls) { e.v = newValues(cls); e.cls = cls; }
+        off = readFields(dv, off + 4, table.fields, scales, e.v, k >= firstKey);
         resetRow(e, cls);
-        off = decodeRow(e, dv, off, cls, this.datalink);
+        applyRow(e, cls, this.datalink);
         measureAccel(e, this.tick);
         e.gen = gen;
       }
     }
 
-    // The class blocks end where the header's counts say they do.  A row width
-    // that has drifted from `Netcode.ROWS` puts a different number here, and
-    // everything behind it - the projectiles, the smoke, the minimap - would be
-    // read off target and look like a decode bug somewhere else.
-    let end = HEADER;
-    for (let cls = 0; cls < CLASSES.length; cls++) {
-      end += dv.getUint16(CLOCK + cls * 2, true) * ROWS[cls];
-    }
-    if (off !== end) {
-      throw new Error(`snapshot: class rows end at ${off} B, the header counts ${end} B`);
-    }
-
+    // The round block: the residual codec's preamble (how many of its rows are key
+    // rows, and one scale per column), then the rows themselves - deltas for the
+    // rounds this client already holds, key rows for the ones it does not.
     const nProj = dv.getUint16(CLOCK + 10, true);
-    off = this.rounds.absorb(dv, off, nProj, this.datalink);
+    const scales = new Array(ROUND.cols).fill(0);
+    if (nProj > 0) {
+      const roundKeys = dv.getUint16(off, true);
+      for (let c = 0; c < ROUND.cols; c++) scales[c] = dv.getFloat32(off + 2 + c * 4, true);
+      off += preamble(ROUND.cols);
+      off = this.rounds.absorb(dv, off, nProj, roundKeys, scales, this.datalink);
+    } else {
+      // an empty block writes nothing at all, not even a preamble
+      this.rounds.absorb(dv, off, 0, 0, scales, this.datalink);
+    }
     this.projectiles = this.rounds.list;
 
     // smoke: a short-lived cloud and the canisters on their way to become one.

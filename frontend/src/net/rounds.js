@@ -36,8 +36,9 @@
 // reading a row of it.
 
 import { quatEuler, quatSlerp, quatTrack } from '../core/math.js';
-import { PROJ_TARGET_LINK } from './rows.js';
-import { BANK_STEPS, PROJ_STRIDE } from './wire.js';
+import { readFields } from './codec.js';
+import { newValues, PROJ_TARGET_LINK, ROUND } from './rows.js';
+import { BANK_STEPS } from './wire.js';
 
 // The snapshot cadence, which is the baseline the rotation is carried on until
 // two frames have been seen (`Net/Server.cs` `SNAP_EVERY`).
@@ -54,6 +55,9 @@ const POSE_TAU = 0.04;    // s: the lag the drawn attitude keeps behind the carr
 function newRound(id) {
   return {
     id, kind: 0, wid: 0, faction: 0, link: false, gen: 0,
+    // the wire's own values: the row's baseline, which the next frame's deltas are
+    // measured against (`codec.js`), and what the drawing state below is read off
+    v: newValues(ROUND),
     ax: 0, ay: 0, az: 0, vx: 0, vy: 0, vz: 0,
     x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0,
     q0: new Float32Array(4), q1: new Float32Array(4), qa: new Float32Array(4),
@@ -73,14 +77,17 @@ export class Rounds {
 
   // Decode the snapshot's round block; `off` is where it starts, and the offset of
   // the block behind it comes back.
-  absorb(dv, off, n, datalink) {
+  absorb(dv, off, n, keys, scales, datalink) {
     // the age the last frame reached is the span between these two samples, and it
     // is what the rotation is carried past the newer one at
     if (this.age > SEG_MIN) this.seg = Math.min(this.age, SEG_MAX);
     this.age = 0;
     const gen = ++this.gen;
     const list = new Array(n);
-    for (let k = 0; k < n; k++, off += PROJ_STRIDE) {
+    // the last `keys` rows of the block are whole rows, the rest are deltas against
+    // the values this client already holds (`codec.js`)
+    const firstKey = n - keys;
+    for (let k = 0; k < n; k++) {
       const id = dv.getUint32(off, true);
       let r = this.by.get(id);
       const fresh = !r;
@@ -89,20 +96,25 @@ export class Rounds {
         this.by.set(id, r);
       }
       r.gen = gen;
-      r.kind = dv.getUint8(off + 4);
-      r.wid = dv.getUint8(off + 5);
-      r.faction = dv.getUint8(off + 6);
-      r.link = datalink && !!(dv.getUint8(off + 7) & PROJ_TARGET_LINK);
-      r.ax = dv.getFloat32(off + 8, true);
-      r.ay = dv.getFloat32(off + 12, true);
-      r.az = dv.getFloat32(off + 16, true);
-      r.vx = dv.getFloat32(off + 20, true);
-      r.vy = dv.getFloat32(off + 24, true);
-      r.vz = dv.getFloat32(off + 28, true);
+      const key = k >= firstKey;
+      if (!key && fresh) {
+        throw new Error(`snapshot: round ${id} arrived as a delta row with no row to delta against`);
+      }
+      off = readFields(dv, off + 4, ROUND.fields, scales, r.v, key);
+      r.kind = r.v.kind;
+      r.wid = r.v.wid;
+      r.faction = r.v.faction;
+      r.link = datalink && !!(r.v.flags & PROJ_TARGET_LINK);
+      r.ax = r.v.pos[0];
+      r.ay = r.v.pos[1];
+      r.az = r.v.pos[2];
+      r.vx = r.v.vel[0];
+      r.vy = r.v.vel[1];
+      r.vz = r.v.vel[2];
       // the attitude this sample carries: the track its own velocity gives, with
       // the one bank byte off the wire (zero for every kind that does not lean)
       if (!fresh) r.q0.set(r.q1);   // the sample this one is a segment away from
-      quatTrack(r.q1, r.vx, r.vy, r.vz, dv.getInt8(off + 32) * BANK_STEPS);
+      quatTrack(r.q1, r.vx, r.vy, r.vz, r.v.bank * BANK_STEPS);
       if (fresh) {
         // a round first named is drawn where that sample put it, facing it: with
         // nothing to interpolate from, the arc out of it is a point

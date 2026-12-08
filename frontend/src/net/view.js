@@ -55,7 +55,9 @@ export class View {
         const id = dv.getUint32(off, true);
         const key = k >= firstKey;
         let e = this.entities.get(id);
+        let known = true;
         if (!e) {
+          known = false;
           // a delta row is measured against a row this client holds: a delta for an
           // id it has never been told about means the two baselines disagree, and
           // applying it to a zeroed holder draws a hull somewhere it never was
@@ -69,9 +71,11 @@ export class View {
         if (e.cls !== cls) {
           if (!key) throw new Error(`snapshot: unit ${id} changed class on a delta row`);
           e.v = newValues(cls);
+          e.rate = newValues(cls);
           e.cls = cls;
+          known = false;
         }
-        off = readFields(dv, off + 4, table.fields, scales, e.v, key);
+        off = readFields(dv, off + 4, table.fields, scales, e.v, e.rate, key, known);
         resetRow(e, cls);
         applyRow(e, cls, this.datalink);
         measureAccel(e, this.tick);

@@ -126,6 +126,7 @@ mkdir -p /tmp/tmux-$(id -u) && chmod 700 /tmp/tmux-$(id -u)
 | `--check supply` | 任务队列、补给阈值与状态机（脚本化机甲、逐条规则） |
 | `--check diag --minutes 2` | 若干 AI 机体的行为诊断 |
 | `--check net --minutes 30 --from 8` | 一名玩家的线路流量，按分钟统计 |
+| `--check wire --minutes 1 --dump PATH` | 真帧字节 + 每行真值，交给前端解码器逐字段比对 |
 | `--check tiers --minutes 14 --from 8` | 备选快照档位的开销 |
 | `MECH_PERF=1 --check battle` | 同一场战斗，去除事件扫描，按分钟统计开销 |
 
@@ -180,6 +181,7 @@ Systems/    每系统一个文件，`run(world, dt)`
 Modes/      Mode.cs  Modes.cs  Battle/（Waves）  Range/
 Harness/    Check BeamCheck AirframeCheck AeroCheck InterceptCheck FcsCheck NetCheck Tiers StuckCheck
             DriveCheck TerrainCheck NavCheck DroneCheck GazeCheck DatalinkCheck SupplyCheck
+            WireCheck
 tests/      cases/*.json  frontend/（node:test）  backend/（控制台运行器）  compare.mjs
 frontend/   src/{core,net,map,audio,render,scene,hud,fx,input,app}（四层，单向依赖）
 assets/     编译后的客户端（已 gitignore）

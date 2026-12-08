@@ -16,6 +16,7 @@ string? check = null;
 int minutes = 3;
 int players = 4;
 float fromMin = 8f;      // --check net: the minute the meter starts
+string? dump = null;     // --check wire: the file the captured frames go to
 
 for (int k = 0; k < args.Length; k++)
 {
@@ -43,9 +44,13 @@ for (int k = 0; k < args.Length; k++)
         case "--from" when k + 1 < args.Length:
             fromMin = float.Parse(args[++k]);
             break;
+        // --check wire: where the captured frames and their truth are written
+        case "--dump" when k + 1 < args.Length:
+            dump = args[++k];
+            break;
         default:
             Console.Error.WriteLine($"mech: unknown argument '{args[k]}'" +
-                                    " (usage: --host H --port N [--range] | --check terrain|nav|drive|stuck|supply|beam|airframe|aero|drone|battle|range|hit|intercept|diag|net|tiers|fcs|gaze|datalink|hold [--minutes N])");
+                                    " (usage: --host H --port N [--range] | --check terrain|nav|drive|stuck|supply|beam|airframe|aero|drone|battle|range|hit|intercept|diag|net|tiers|fcs|gaze|datalink|hold [--minutes N] | --check wire --dump PATH)");
             return 1;
     }
 }
@@ -83,6 +88,9 @@ if (check is not null)
         "hit" => Mech.Server.Harness.InterceptCheck.hits(),
         "intercept" => Mech.Server.Harness.InterceptCheck.run(Environment.GetEnvironmentVariable("MECH_IC_ONLY")),
         "net" => Mech.Server.Harness.NetCheck.bandwidth(minutes, fromMin),
+        "wire" => dump is null
+            ? fail("mech: --check wire needs --dump PATH")
+            : Mech.Server.Harness.WireCheck.run(minutes, dump),
         "tiers" => Mech.Server.Harness.Tiers.run(minutes, fromMin),
         _ => fail($"mech: unknown check '{check}' (see the usage line above)"),
     };

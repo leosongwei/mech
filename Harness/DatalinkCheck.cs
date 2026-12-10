@@ -439,14 +439,17 @@ public static class DatalinkCheck
         e.validate();
     }
 
-    /// <summary>Who gets sent after what: the side's assignment, over the table.
+    /// <summary>Who gets sent after what, and how fast: the side's assignment over the
+    /// table.
     ///
-    /// Five loitering munitions and two hulls on the picture.  Two of the rounds sit on
-    /// one hull's head, one on the other's, one closer to the second than the first is,
-    /// and one is 6 km out - past `Targeting.REACH`.  What the row checks is the whole
-    /// rule: no contact takes more than two (`PER_TARGET`), the two nearest rounds go to
-    /// the hull they are nearest to, a contact that still has room takes the round that
-    /// is left, and a round nothing is within reach of stays free to search.
+    /// Six loitering munitions on one hull's head, 300 m to 750 m out, and a seventh 6 km
+    /// away - past `Targeting.REACH`.  What this row checks is the whole rule: the hull
+    /// takes one round on the tick its timer first comes round, one more each time
+    /// `Targeting.ALLOC` elapses, and never more than `Targeting.PER_TARGET` - so the two
+    /// rounds left over stay free, the four nearest were the four sent, and the far one
+    /// was never in the running.  The second world answers the other half: two contacts
+    /// with room are served in the same tick, so the second hull does not wait out the
+    /// first hull's interval.
     /// </summary>
     private static void Assign(ref int bad)
     {
@@ -458,37 +461,76 @@ public static class DatalinkCheck
         var (sx, sz) = world.terrain.bases[Defs.FACTION_RED];
         int observer = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
                                         weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
-        int hullA = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 800f, sz,
-                                     weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
-        int hullB = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 900f, sz + 300f,
-                                     weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
-        Aim(world, observer, hullA);
-        // 400 m and 500 m from A, 1200 m from A and 1300 m from B, 300 m from B, and one
+        int hull = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 800f, sz,
+                                    weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        Aim(world, observer, hull);
+        // 300 m, 390 m, ... 750 m from the hull, in a line towards the observer, and one
         // round out past every reach
-        int[] rounds =
-        {
-            _drone(world, sx + 400f, sz, hullA),
-            _drone(world, sx + 300f, sz + 20f, hullA),
-            _drone(world, sx - 400f, sz, hullA),
-            _drone(world, sx + 600f, sz + 300f, hullB),
-            _drone(world, sx + 6000f, sz, hullA),
-        };
-        for (int t = 0; t < 2; t++) world.update(DT);
+        int[] rounds = new int[7];
+        for (int k = 0; k < 6; k++) rounds[k] = _drone(world, sx + 500f - k * 90f, sz, hull);
+        rounds[6] = _drone(world, sx + 6000f, sz, hull);
+        // the interval is the whole point: walk five seconds of world, and note the tick
+        // each round went out on
         var link = Datalink.table(world, Defs.FACTION_RED);
-        var onA = link.get(hullA)?.drones ?? new List<int>();
-        var onB = link.get(hullB)?.drones ?? new List<int>();
-        bool cap = onA.Count <= Targeting.PER_TARGET && onB.Count <= Targeting.PER_TARGET;
-        bool nearest = onA.Count == 2 && onA.Contains(rounds[0]) && onA.Contains(rounds[1]);
-        bool rest = onB.Count == 2 && onB.Contains(rounds[3]) && onB.Contains(rounds[2]);
-        bool far_free = e.iv("target")[rounds[4]] < 0 && !onA.Contains(rounds[4])
-                        && !onB.Contains(rounds[4]);
-        bool pointed = onA.TrueForAll(pid => e.iv("target")[pid] == hullA)
-                       && onB.TrueForAll(pid => e.iv("target")[pid] == hullB);
-        Line("link-assign", $"A gets [{string.Join(",", onA)}], B gets [{string.Join(",", onB)}]"
-                            + $" (A={hullA}, B={hullB}, rounds"
-                            + $" [{string.Join(",", rounds)}])"
-                            + $", far round free {far_free}",
-             cap && nearest && rest && far_free && pointed, ref bad);
+        var sentAt = new List<int>();
+        int count = 0, most = 0;
+        int ticks = (int)((Targeting.PER_TARGET * Targeting.ALLOC + 1f) / DT);
+        for (int t = 0; t < ticks; t++)
+        {
+            world.update(DT);
+            int n = link.get(hull)?.drones.Count ?? 0;
+            if (n > count) sentAt.Add(t);
+            count = n;
+            if (n > most) most = n;
+        }
+        var on = link.get(hull)?.drones ?? new List<int>();
+        bool cap = most <= Targeting.PER_TARGET && count == Targeting.PER_TARGET;
+        bool full = sentAt.Count == Targeting.PER_TARGET;
+        // the first round waits out one interval, and each of the others comes one
+        // interval after the one before it
+        bool paced = full;
+        int per = (int)(Targeting.ALLOC / DT);
+        if (full && MathF.Abs(sentAt[0] - per) > 2f) paced = false;
+        for (int k = 1; full && k < sentAt.Count; k++)
+            if (Math.Abs(sentAt[k] - sentAt[k - 1] - per) > 2) paced = false;
+        bool nearest = full;
+        for (int k = 0; k < Targeting.PER_TARGET; k++) if (!on.Contains(rounds[k])) nearest = false;
+        bool rest = e.iv("target")[rounds[4]] < 0 && e.iv("target")[rounds[5]] < 0
+                    && !on.Contains(rounds[4]) && !on.Contains(rounds[5]);
+        bool far_free = e.iv("target")[rounds[6]] < 0 && !on.Contains(rounds[6]);
+        bool pointed = on.TrueForAll(pid => e.iv("target")[pid] == hull);
+        Line("link-assign", $"hull {hull} takes [{string.Join(",", on)}] at ticks"
+                            + $" [{string.Join(",", sentAt)}] (one per {Targeting.ALLOC:0.#} s,"
+                            + $" cap {Targeting.PER_TARGET}), of rounds"
+                            + $" [{string.Join(",", rounds)}]: nearest four {nearest},"
+                            + $" two left free {rest}, the 6 km one never {far_free},"
+                            + $" all pointed at it {pointed}",
+             cap && paced && nearest && rest && far_free && pointed, ref bad);
+
+        // two hulls in one picture are served in the same tick: an interval is a contact's
+        // own clock, not the side's
+        world = new World(7, "range");
+        world.systems.Remove(Modes.Range.Targets.run);
+        world.systems.Remove(Modes.Range.Interceptor.run);
+        e = world.ecs;
+        Clean(world);
+        observer = Check.Unit(world, Defs.ETYPE_MECH, Defs.FACTION_RED, sx, sz,
+                                     weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        hull = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 800f, sz,
+                                 weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        int other = Check.Unit(world, Defs.ETYPE_APC, Defs.FACTION_BLUE, sx + 900f, sz + 300f,
+                                      weapons: new[] { Defs.WID_NONE, Defs.WID_NONE }, crew: false);
+        Aim(world, observer, hull);
+        int mine = _drone(world, sx + 500f, sz, hull);
+        int theirs = _drone(world, sx + 1000f, sz + 400f, other);
+        for (int t = 0; t < ticks; t++) world.update(DT);
+        link = Datalink.table(world, Defs.FACTION_RED);
+        bool a = link.get(hull)?.drones.Contains(mine) == true;
+        bool b = link.get(other)?.drones.Contains(theirs) == true;
+        bool together = a && b && e.iv("target")[mine] == hull && e.iv("target")[theirs] == other;
+        Line("link-parallel", $"two hulls, one round each: #{hull} takes {mine} {a},"
+                              + $" #{other} takes {theirs} {b}, in the same tick {together}",
+             together, ref bad);
         e.validate();
     }
 
@@ -544,10 +586,12 @@ public static class DatalinkCheck
             _drone(world, sx - 1000f, sz - 500f, target),
             _drone(world, sx - 1000f, sz + 500f, target),
         };
-        for (int t = 0; t < 3; t++) world.update(DT);
+        // one round per `Targeting.ALLOC`, so two of them are two intervals
+        for (int t = 0; t < (int)((sent.Length * Targeting.ALLOC + 0.3f) / DT); t++)
+            world.update(DT);
         bool sent_ok = e.iv("target")[sent[0]] == target && e.iv("target")[sent[1]] == target
                        && Datalink.table(world, Defs.FACTION_RED).get(target)?.drones.Count
-                          == Targeting.PER_TARGET;
+                          == sent.Length;
         // The minimap is the side's memory: with nothing looking at the hull any more the
         // contact is still on it - at the place it was last seen, marked stale.  The 3D
         // snapshot is an eye and never carries it, because a row there travels with the
@@ -593,13 +637,13 @@ public static class DatalinkCheck
             _drone(world, tp0.x - 800f, tp0.z - 300f, target),
             _drone(world, tp0.x - 800f, tp0.z + 300f, target),
         };
-        for (int t = 0; t < 3; t++) world.update(DT);
+        for (int t = 0; t < (int)((more.Length * Targeting.ALLOC + 0.3f) / DT); t++)
+            world.update(DT);
         var fresh = Datalink.table(world, Defs.FACTION_RED).get(target);
         int chasing = 0;
         foreach (int pid in old) if (e.is_alive(pid) && e.iv("target")[pid] == target) chasing++;
         foreach (int pid in more) if (e.is_alive(pid) && e.iv("target")[pid] == target) chasing++;
-        bool four = fresh is not null && fresh.drones.Count == Targeting.PER_TARGET
-                    && chasing == 4;
+        bool four = fresh is not null && fresh.drones.Count == more.Length && chasing == 4;
         Line("link-memory", $"stale {stale} at its last place {placed}, sent off the"
                             + $" memory {sent_ok}, forgotten after {Datalink.MEMORY:0} s"
                             + $" {forgot}, back with an empty list {empty}: "
@@ -639,7 +683,7 @@ public static class DatalinkCheck
         bool on_link = before is not null && Datalink.known(world, Defs.FACTION_RED, hull);
         // a round on it, so the row has something in its list to lose
         int round = _drone(world, sx + 700f - 2000f, sz, hull);
-        for (int t = 0; t < 3; t++) world.update(DT);
+        for (int t = 0; t < (int)((Targeting.ALLOC + 0.3f) / DT); t++) world.update(DT);
         bool assigned = e.iv("target")[round] == hull;
         // killed by damage, so `Mortality` is the hand that ends it - the only hand that
         // ends a hull in the game

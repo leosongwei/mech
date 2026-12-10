@@ -288,9 +288,11 @@ public static class Check
     /// The question this answers is "how is the munition fleet spent": the assignment
     /// caps a contact at `Targeting.PER_TARGET` rounds and gives the rest nothing to do,
     /// so a side with fifty rounds in the air and two contacts it has seen has
-    /// forty-six of them searching.  A row of `0` is a contact nobody was sent after,
-    /// `2` is a contact at the cap, and `1` is the partial state that should be rare -
-    /// the greedy pass fills both slots in one tick whenever it fills any.
+    /// forty-six of them searching.  One bucket per count: `0` is a contact nobody was
+    /// sent after, the cap is a contact that has all it may have.  The middle buckets are
+    /// where the cadence lives - a contact takes one round per `Targeting.ALLOC`, so it
+    /// climbs the buckets a second at a time until it reaches the cap, or until the free
+    /// rounds within reach run out.
     ///
     /// Missiles are not counted as contacts: what a side sends munitions after is a
     /// hull, and `LinkRow.is_hull` is what the assignment itself reads.</summary>
@@ -299,16 +301,13 @@ public static class Check
         var parts = new List<string>();
         foreach (var (faction, name) in new[] { (Defs.FACTION_RED, "R"), (Defs.FACTION_BLUE, "B") })
         {
-            int none = 0, one = 0, full = 0;
+            var buckets = new int[Targeting.PER_TARGET + 1];
             foreach (var row in Datalink.table(world, faction).rows.Values)
             {
                 if (!row.is_hull) continue;
-                int n = row.drones.Count;
-                if (n == 0) none++;
-                else if (n >= Targeting.PER_TARGET) full++;
-                else one++;
+                buckets[Math.Min(row.drones.Count, Targeting.PER_TARGET)]++;
             }
-            parts.Add($"{name} 0/1/2={none}/{one}/{full}");
+            parts.Add($"{name} 0..{Targeting.PER_TARGET}={string.Join('/', buckets)}");
         }
         int flying = 0, searching = 0;
         var e = world.ecs;

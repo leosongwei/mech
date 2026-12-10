@@ -43,6 +43,11 @@ public sealed class LinkRow
     /// <summary>The loitering munitions assigned to this contact, at most
     /// `Targeting.PER_TARGET` of them (`Systems/Targeting.cs`).</summary>
     public readonly List<int> drones = new();
+    /// <summary>Seconds this contact has been waiting for its next round.  It counts up
+    /// while the contact has room for one and goes back to zero when one is sent, so a
+    /// hull under a flight of munitions is answered one round per `Targeting.ALLOC`
+    /// instead of by a volley in a single tick (`Systems/Targeting.cs`).</summary>
+    public float alloc_timer;
 
     public bool is_hull => kind != LinkKind.missile;
 

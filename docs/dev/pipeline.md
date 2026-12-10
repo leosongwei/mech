@@ -37,7 +37,7 @@ public void update(float dt) {
 | `Rearm.run` | 换装工时先走一秒，`work_remaining_time` 归零的那一刻**本 tick** 就装上 |
 | `PlayerInput.run` | 飞行员的意图写进组件（`sight_yaw`/`sight_pitch`、`vel_cmd`、`trigger`），后面所有人读它 |
 | `Datalink.run` | 玩家输入已落位；用 tick 起始网格重建两方的表，AI、快照与本段的两个决定同 tick 消费 |
-| `Targeting.run` | 表是本 tick 的，所以派谁去打谁是本 tick 的事：2 km 内、由近及远、一条接触最多两发 |
+| `Targeting.run` | 表是本 tick 的，所以派谁去打谁是本 tick 的事：3 km 内、由近及远、一条接触一秒一发、最多四发 |
 | `Spacing.run` | 同上：没有目标的弹绕哪里，由本方的其余弹挤开之后定下来；制导律晚一步才读 `orbit_act` |
 
 `player_input` 在工时未归零时把移动与两个扳机位清零，所以"换装"是一次真的停火——它必须在

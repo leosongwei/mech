@@ -5,8 +5,8 @@
 // a flock.  Twenty rounds over a town all see the first hull that drives into their
 // apertures, twenty seekers take it, and one machine absorbs the whole flight while the
 // other nineteen fly through the burst (`docs/product/systems/seekers.md` §1.6).  So the
-// picking moved to the side: `Systems/Targeting.cs` assigns hulls from the table, at most
-// two rounds each, nearest round first.
+// picking moved to the side: `Systems/Targeting.cs` assigns hulls from the table, one
+// round per contact per second, at most four each, nearest round first.
 //
 // What is left here is the recon: every hull this round's aperture holds and its own line
 // of sight reaches goes into the side's picture (`Datalink.report`), so a hull a munition

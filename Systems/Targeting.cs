@@ -6,7 +6,7 @@
 // see the same first hull, all take it, one machine absorbs the flight.  So the picking
 // is here instead, and a round with no assignment only searches (`Systems/Recon.cs`).
 //
-// Two rules, and they are the whole system:
+// Three rules, and they are the whole system:
 //
 //   * **nearest first**, one contact at a time.  Every pair (round, contact) inside
 //     `REACH` is a candidate; the list is sorted by distance and walked once, so the
@@ -14,9 +14,14 @@
 //     past a nearer one to the same place.  Sorting the pairs (rather than walking the
 //     contacts) is what makes the answer a property of the geometry and not of the order
 //     the table happens to be in;
-//   * **at most `PER_TARGET` rounds per contact.**  Enough to kill a hull that dodges -
-//     two rounds converge from different bearings - and not enough to empty the sky on
-//     one target's head.
+//   * **at most `PER_TARGET` rounds per contact.**  Four is more than one hull's worth of
+//     interceptors, and not enough to empty the sky on one target's head;
+//   * **one round per `ALLOC` seconds per contact.**  A contact with room for more takes
+//     a single round each time its timer (`LinkRow.alloc_timer`) comes round.  Rounds
+//     assigned in one tick fly one bearing and arrive as one cluster, which one burst of
+//     proximity-fused 30 mm answers; a second apart they come in over four different
+//     bearings, and the hull has to keep answering for them.  A hull that dies in the
+//     meantime leaves the later rounds high with somewhere to climb back to.
 //
 // What the round is given is the seeker's own shape, not a special case: `target`, the
 // deck of the hull in `tgt_mem`, the hull's velocity in `tgt_vel`, `stare_ok` set.
@@ -40,7 +45,12 @@ public static class Targeting
     public const float REACH = 3000f;
 
     /// <summary>How many rounds one contact may soak up.</summary>
-    public const int PER_TARGET = 2;
+    public const int PER_TARGET = 4;
+
+    /// <summary>How long a contact waits between two rounds: one second.  A contact with
+    /// room for more takes a single round each time this elapses, and the wait starts
+    /// again the moment one is sent.</summary>
+    public const float ALLOC = 1f;
 
     private static readonly ILogger log = MechLog.get("mech.munition");
 
@@ -65,6 +75,14 @@ public static class Targeting
             if (log.IsEnabled(LogLevel.Debug) && world.tick % 30 == 0)
                 _trace(world, f, link, rounds);
             if (link.rows.Count == 0) continue;
+            // every contact with room for more counts up towards its next round, whether
+            // or not there is anything free to send: a contact that has waited out the
+            // interval takes the next round that comes into reach on the tick it does
+            foreach (var (_, row) in link.rows)
+            {
+                if (!row.is_hull || row.drones.Count >= PER_TARGET) continue;
+                row.alloc_timer = MathF.Min(row.alloc_timer + dt, ALLOC);
+            }
             _free.Clear();
             foreach (int pid in rounds)
             {
@@ -100,7 +118,12 @@ public static class Targeting
                 if (_taken.Contains(pid)) continue;
                 var row = link.get(tid);
                 if (row is null || row.drones.Count >= PER_TARGET) continue;
+                // one round per contact per interval: the list is distance-ordered, so the
+                // first pair a contact owns is its nearest free round, and the ones behind
+                // it belong to a later second
+                if (row.alloc_timer < ALLOC) continue;
                 _assign(world, e, row, pid, tid);
+                row.alloc_timer = 0f;
                 _taken.Add(pid);
             }
         }
@@ -173,7 +196,8 @@ public static class Targeting
 
     /// <summary>One line a second naming every round this side has in the air.  An idle round
     /// says what it is circling, the nearest contact on the table, and why it was not sent
-    /// there - past `REACH`, or that contact already has its two.  A round with a target says
+    /// there - past `REACH`, that contact already has its `PER_TARGET`, or that its timer has
+    /// not come round yet.  A round with a target says
     /// which hull, how far its aim point is, how long ago anybody saw that hull, whether the
     /// hull behind the id still exists, and how high the round is flying: a round that keeps
     /// diving and pulling up over a hull it cannot hit is a picture no counter shows.  DEBUG
@@ -236,6 +260,8 @@ public static class Targeting
                     ? $"past REACH: #{best} at {best_d:0} m"
                     : link.get(best) is { } row && row.drones.Count >= PER_TARGET
                         ? $"#{best} already has {row.drones.Count}"
+                    : link.get(best) is { } waiting && waiting.alloc_timer < ALLOC
+                        ? $"#{best} takes its next round in {ALLOC - waiting.alloc_timer:0.00} s"
                         : $"assignable to #{best} ({best_d:0} m)";
             log.LogDebug("  munition {pid} at ({x:0},{z:0}) circling ({ax:0},{az:0})"
                          + " age {age:0} s: {why}", pid, p.x, p.z, a.x, a.z,

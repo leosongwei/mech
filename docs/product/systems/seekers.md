@@ -8,7 +8,7 @@
 > 服务端 `Systems/Locking.cs`、`Systems/Beams.cs`、`Systems/Weapons.cs`、`Systems/Seeker.cs`、
 > `Systems/Sight/`（弹的观瞄头：`Slew.rs` / `Scan.cs` / `Look.cs` 的同目录兄弟）、
 > `Systems/Datalink.cs`、`Systems/Visibility.cs`
-> **核对**：1.51.0 / 2026-12-08
+> **核对**：1.55.1 / 2026-12-13
 
 ## 1. 规则
 
@@ -222,8 +222,9 @@
   获取；原有准星圈、距离与保持锥继续生效。出膛后的攻顶重捕另走弹体物理视线。
 * **烟幕是掩体，不是打空**：断锁只是"看不见"，弹照飞它的剖面。
 * **步兵与平民锁不上**；`lockable` 是组件，所以残骸、飞弹、烟球也锁不上。
-* **没有候选就扣不动扳机**，HUD 读 `NO LOCK - IR SEEKER HAS NO TARGET` /
-  `NO LOCK - LASER HAS NO TARGET`，并放一声拒绝音。
+* **没有候选就扣不动扳机的是必须锁的那两种**（`@lock = 1`：攻顶弹、驾束弹），
+  HUD 读 `NO LOCK - IR SEEKER HAS NO TARGET` / `NO LOCK - LASER HAS NO TARGET`，
+  并放一声拒绝音；可锁可不锁的游荡弹药没有候选时照常发射。
 * **脱锁与重捕都不提示玩家**：服务器在 DEBUG 级别记两行（`... lost the lock ...:
   smoke|terrain on the line of sight` 与 `... re-locked on hull N ...`），客户端只让
   标记变淡或跳回车身。弹不再压向自己时，告警盘上的红指针和告警音会自己停。

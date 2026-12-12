@@ -5,7 +5,7 @@
 > **数值出处**：`frontend/src/input/bindings.js`（键表）、`frontend/src/core/config.js`
 > 的 `ZOOM_LEVELS`、`Core/Defs.cs` 的 `ZERO_STEPS` / `ZERO_DEFAULT`（客户端也带一份
 > 同样的档位表）、`frontend/src/app/systems/settings.js`（吸附开关）
-> **核对**：1.39.0 / 2026-11-20
+> **核对**：1.55.1 / 2026-12-13
 
 ## 1. 键位总表
 
@@ -53,8 +53,9 @@
 * 左键打左臂、右键打右臂，两臂各自独立。
 * 半自动武器（无制导火箭巢）一次扣扳机只出一发，按住不会连发。
 * 手臂被打掉之后那一路扳机没有反应，HUD 上该臂显示 `DESTROYED` 并整体变暗。
-* 需要锁定的武器在没有锁时扣扳机无效，HUD 提示 `NO LOCK`（红外弹是
-  `IR SEEKER`，驾束弹是 `LASER`）。
+* 必须以锁定为前提的武器（攻顶弹、驾束弹）在没有锁时扣扳机无效，HUD 提示
+  `NO LOCK`（红外弹是 `IR SEEKER`，驾束弹是 `LASER`）。游荡弹药不在此列：
+  没有锁时扣扳机就是一次发射，弹飞向中心叉所指的地面。
 
 ## 5. 鼠标与面板
 

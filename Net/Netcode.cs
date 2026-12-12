@@ -892,11 +892,11 @@ public static class Netcode
                     u[13] = wpn.get(eid, 1);
                     // where the crew is looking; `yaw` / `pitch` above are the laid gun
                     F(_f(a, r, "sight_yaw")); F(_f(a, r, "sight_pitch"));
-                    // where the crew's *aperture* points, which for a mech crew is a
+                    // where the crew's *aperture* points, which for a crew is a
                     // different bearing from the gun's head (`Systems/AI/Watch.cs`).
-                    // A hull with no crew has no aperture: its eyes are its gun
-                    u[14] = (uint)_angle(a.has("gaze_yaw") ? _f(a, r, "gaze_yaw")
-                                                           : _f(a, r, "sight_yaw"));
+                    // A hull with no crew has no aperture: its eyes are its sight
+                    u[14] = (uint)_angle(a.has("gaze") ? _f(a, r, "gaze")
+                                                       : _f(a, r, "sight_yaw"));
                 }
                 break;
             case 1:
@@ -910,8 +910,8 @@ public static class Netcode
                     F(_f(a, r, "yaw")); F(_f(a, r, "pitch")); F(_f(a, r, "turret_yaw"));
                     F(_f(a, r, "vel", 0)); F(_f(a, r, "vel", 1)); F(_f(a, r, "vel", 2));
                     u[5] = (uint)_u16(_f(a, r, "hp"));
-                    u[6] = (uint)_angle(a.has("gaze_yaw") ? _f(a, r, "gaze_yaw")
-                                                          : _f(a, r, "turret_yaw"));
+                    u[6] = (uint)_angle(a.has("gaze") ? _f(a, r, "gaze")
+                                                      : _f(a, r, "turret_yaw"));
                 }
                 break;
             case 2:

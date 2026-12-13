@@ -97,10 +97,9 @@ function sendInput(app) {
     mx, mz,
     fl: app.shopOpen ? false : app.input.fireL,
     fr: app.shopOpen ? false : app.input.fireR,
-    // the IR lock circle is a fixed slice of the screen: the server needs the
-    // magnification and the viewport shape to match it
+    // the IR lock circle is a fixed slice of the view's width: the magnification is
+    // the only thing the server needs to match it
     z: app.zoom,
-    a: app.glCanvas.clientWidth / Math.max(1, app.glCanvas.clientHeight),
     // sight setting the gun is zeroed to, so the server fires the barrel
     // elevation the reticle promises
     zr: app.input.zeroRange,

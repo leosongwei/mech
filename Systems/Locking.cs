@@ -43,8 +43,6 @@ public static class Locking
 {
     public const float MIN_ZOOM = 1f;
     public const float MAX_ZOOM = 20f;
-    public const float MIN_ASPECT = 0.4f;
-    public const float MAX_ASPECT = 4f;
     public const float MIN_DIST = 20f;
     public const float LOS_STEP = 8f;   // ray march: half a tile, so a 16 m block
                                         // can never slip between two samples
@@ -53,14 +51,16 @@ public static class Locking
     private static Vec3 _sight_point(Vec3 p, int etype) =>
         new(p.x, p.y + Defs.UNIT_DEFS[etype].height * 0.5f, p.z);
 
-    /// <summary>Angular radius of the reticle circle, in radians.</summary>
-    public static float cone_of(Player pl) => _cone(pl.zoom, pl.aspect, Defs.LOCK_FRAC);
+    /// <summary>Angular radius of the reticle circle, in radians.  The circle is a
+    /// slice of the view's *width* (`Defs.LOCK_FRAC`), so the sight's horizontal
+    /// angle is all it needs: a smaller window shows the same circle in fewer pixels,
+    /// and it covers the same angle of sky.</summary>
+    public static float cone_of(Player pl) => _cone(pl.zoom, Defs.LOCK_FRAC);
 
-    private static float _cone(float zoom, float aspect, float frac)
+    private static float _cone(float zoom, float frac)
     {
-        float fov = Defs.BASE_FOV / Math.Clamp(zoom, MIN_ZOOM, MAX_ZOOM);
-        return MathF.Atan(MathF.Tan(fov * 0.5f) * frac
-                          * Math.Clamp(aspect, MIN_ASPECT, MAX_ASPECT));
+        float halfH = Defs.HALF_FOV_H / Math.Clamp(zoom, MIN_ZOOM, MAX_ZOOM);
+        return MathF.Atan(MathF.Tan(halfH) * frac);
     }
 
     public static void run(World world, float dt)

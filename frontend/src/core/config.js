@@ -12,7 +12,12 @@
 
 export const TICK_HZ = 30;                  // the server's clock (`Netcode.TARGET_HZ`)
 export const SNAP_HZ = 15;                  // snapshots a second (`Netcode.SNAP_EVERY` = 2 ticks)
-export const BASE_FOV = 1.05;               // 1x vertical field of view, radians
+// The sight is anchored on its *width*: 1x is 80 degrees across, whatever shape the
+// window is, and the vertical angle falls out of the aspect ratio (`vFov`, the same
+// law the server's lock circle uses).  A vertical anchor made the picture depend on
+// the window's proportions, and a hull leaving the field at one screen edge while it
+// was still on the glass at another.
+export const HALF_FOV_H = 0.6981317;        // rad, 40 deg: the horizontal half field at 1x
 export const AIM_LINE = 60000;              // metres, "infinity" for an unzeroed reticle
 export const ZOOM_LEVELS = [1, 4, 10, 20];  // the sight's steps, and the ground's LOD index
 export const RWR_RANGE = 3000;              // m, the threat dial's face and the receiver's

@@ -110,6 +110,14 @@ export function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+// The vertical field of view a projection wants, from the horizontal one the game is
+// drawn at and the window's aspect ratio (width / height).  A view anchored on its
+// width is the same picture on every screen; anchored on its height, a wide window
+// reaches further round the sides than a tall one.
+export function vFov(halfH, aspect) {
+  return 2 * Math.atan(Math.tan(halfH) / Math.max(aspect, 1e-3));
+}
+
 export function lerp(a, b, t) {
   return a + (b - a) * t;
 }

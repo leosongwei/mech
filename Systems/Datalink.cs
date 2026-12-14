@@ -72,12 +72,7 @@ public static class Datalink
                     || !e.is_alive(target)) continue;
                 if (link.get(target) is { stale: 0f }) continue;   // already looked at
                 var p = new Vec3(points[k * 3], points[k * 3 + 1], points[k * 3 + 2]);
-                float dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z;
-                if (dx * dx + dy * dy + dz * dz > RANGE * RANGE) continue;
-                if (!in_cone(yaw, dx, dz)) continue;
-                var td = Defs.UNIT_DEFS[e.uv("etype")[target]];
-                var at = new Vec3(p.x, p.y + td.height * 0.5f, p.z);
-                if (!Sight.clear(world, eye, at)) continue;
+                if (!visible(world, eye, yaw, p, target, CONE)) continue;
                 link.write(target, faction[target], _kind(e, target), p,
                            e.fv("vel").get3(target));
             }
@@ -110,7 +105,7 @@ public static class Datalink
                 var p = pos.get3(pid);
                 float dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z;
                 if (dx * dx + dy * dy + dz * dz > RANGE * RANGE) continue;
-                if (!in_cone(yaw, dx, dz)) continue;
+                if (!in_cone(yaw, dx, dz, CONE)) continue;
                 if (!Sight.clear(world, eye, p)) continue;
                 if (_placed(e, ovel, strength, eye, p, pid))
                     link.write(pid, faction[pid], LinkKind.missile, p,
@@ -153,8 +148,38 @@ public static class Datalink
         return d * d <= Defs.radar_k(strength, rcs) * vc;
     }
 
-    private static bool in_cone(float yaw, float dx, float dz) =>
-        MathF.Abs(MathUtil.wrap_pi(MathF.Atan2(dz, dx) - yaw)) <= CONE;
+    private static bool in_cone(float yaw, float dx, float dz, float cone) =>
+        MathF.Abs(MathUtil.wrap_pi(MathF.Atan2(dz, dx) - yaw)) <= cone;
+
+    /// <summary>One hull, one eye: inside `RANGE`, inside the cone about `yaw`, and with the
+    /// hull's centre in line of sight.  The pass above asks it of every observer with the
+    /// side's own `CONE`; the wire asks it of the pilot's own eye with a wider one
+    /// (`Netcode.WIRE_CONE`), because a pilot looking at a screen sees further round the
+    /// sides than a 40-degree sensor cone does.</summary>
+    private static bool visible(World world, Vec3 eye, float yaw, Vec3 p, int target, float cone)
+    {
+        float dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z;
+        if (dx * dx + dy * dy + dz * dz > RANGE * RANGE) return false;
+        if (!in_cone(yaw, dx, dz, cone)) return false;
+        var td = Defs.UNIT_DEFS[world.ecs.uv("etype")[target]];
+        return Sight.clear(world, eye, new Vec3(p.x, p.y + td.height * 0.5f, p.z));
+    }
+
+    /// <summary>Does this one observer see that hull with its own eye through a cone of
+    /// `cone` radians half angle.  The same test the pass applies per observer, asked of a
+    /// single pair - a reader that has its own eye and wants its own answer
+    /// (`Netcode`'s per-viewer filter).  Hulls without a `datalink` tag are not contacts:
+    /// they never travel on the picture, so there is nothing to look at.</summary>
+    public static bool sees(World world, int observer, int target, float cone)
+    {
+        var e = world.ecs;
+        if (observer < 0 || target < 0 || observer == target) return false;
+        if (!e.is_alive(observer) || !e.is_alive(target)) return false;
+        if (!e.has(target, "datalink")) return false;
+        if (e.uv("faction")[observer] == e.uv("faction")[target]) return false;
+        var (eye, _, _) = Weapons.aim_of(world, observer);
+        return visible(world, eye, _yaw(e, observer), e.fv("pos").get3(target), target, cone);
+    }
 
     /// <summary>Is this hull in the faction's *current* picture: a vehicle looking at it
     /// this tick, or a guided round's sighting of the last few ticks.  One table, two

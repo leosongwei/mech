@@ -888,9 +888,9 @@ public static class Server
                 pl.in_pitch = f32(msg, "pitch", 0f);
                 pl.in_move = (f32(msg, "mx", 0f), f32(msg, "mz", 0f));
                 pl.fire = (flag(msg, "fl", false), flag(msg, "fr", false));
-                // optics + viewport aspect drive the IR lock circle
+                // the magnification drives the IR lock circle, and the circle is a
+                // slice of the view's width, so the viewport's shape is not asked for
                 pl.zoom = Math.Clamp(f32(msg, "z", pl.zoom), 1f, 20f);
-                pl.aspect = Math.Clamp(f32(msg, "a", pl.aspect), 0.4f, 4f);
                 // sight setting: a fixed range (CTRL+wheel), not a solved zero
                 float zr = f32(msg, "zr", pl.zero_range);
                 pl.zero_range = Math.Clamp(zr, Defs.ZERO_STEPS[0], Defs.ZERO_STEPS[^1]);

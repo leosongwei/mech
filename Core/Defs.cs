@@ -1627,7 +1627,10 @@ public static partial class Defs
     public const float BUILD_TIME = 5.0f;
 
     // optics / IR seeker
-    public const float BASE_FOV = 1.05f;        // vertical field of view at 1x, radians
+    // The sight is anchored on its width: 1x is 80 degrees across whatever shape the
+    // window is, and the vertical angle falls out of the aspect ratio.  One number,
+    // read by the client's projection and by the lock circle below.
+    public const float HALF_FOV_H = 0.69813f;   // rad, horizontal half field of view at 1x
     public const float LOCK_FRAC = 0.05f;       // lock circle diameter as a fraction of the view width
 
     // ---- the laser designator (`Systems/Beams.cs`) ----

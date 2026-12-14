@@ -3,12 +3,12 @@
 > **读者**：机制维护者 / 调参
 > **一句话**：一台机器怎么"选中"另一台车、锁住之后视线被切断还剩下什么、弹在空中的
 > 导引头在追哪个点、以及它为什么会换一台车。
-> **数值出处**：`Core/Defs.cs` 的 `LOCK_FRAC` / `BASE_FOV` / `SEEKER_CONE` /
+> **数值出处**：`Core/Defs.cs` 的 `LOCK_FRAC` / `HALF_FOV_H` / `SEEKER_CONE` /
 > `AIM_ROOF` / `BEAM_CHANNELS` / `BEAM_CONE` / `BEAM_MEMORY` / `BEAM_ACCEL_TAU`；
 > 服务端 `Systems/Locking.cs`、`Systems/Beams.cs`、`Systems/Weapons.cs`、`Systems/Seeker.cs`、
 > `Systems/Sight/`（弹的观瞄头：`Slew.rs` / `Scan.cs` / `Look.cs` 的同目录兄弟）、
 > `Systems/Datalink.cs`、`Systems/Visibility.cs`
-> **核对**：1.51.0 / 2026-12-08
+> **核对**：1.55.1 / 2026-12-13
 
 ## 1. 规则
 
@@ -21,13 +21,14 @@
 * 距离在 **4 km 以内**（`lock_range`，两种弹一样）且**大于 20 m**；
 * 目标**知识可见**：射手直接看得见，或接收方阵营有当前数据链接触（物理视线与共享观察的
   分层见 [sight.md](sight.md)）；
-* 目标落在这个圆圈里。圆圈的角半径是"视口宽度 5 %"折算出来的：
-  `atan(tan(fov/2) · LOCK_FRAC · aspect)`，而 `fov = 1.05 / 倍率`。
+* 目标落在这个圆圈里。圆圈是**视口宽度**的 5 %，而瞄准镜按宽度定标：角半径
+  `atan(tan(HALF_FOV_H / 倍率) · LOCK_FRAC)`，1x 的横向半视角是 40°。窗口的形状不进这条
+  式子——同一个圈在小窗口里像素少，盖住的天空是同一个角。
 
 **没有保持时间**：进圈那一帧就锁上，同一帧就能扣扳机；也**没有滞回带**——红外导引头
 的候选一离开圆圈就脱锁。客户端如何画这个圈（粗细、颜色、圈心菱形）在
-[../hud/aim.md](../hud/aim.md)，圈随倍率变窄的后果在这里：1x 时约 0.051 rad，
-10x 时约 0.0047 rad，所以高倍镜里挑目标更准。
+[../hud/aim.md](../hud/aim.md)，圈随倍率变窄的后果在这里：1x 时约 0.0419 rad，
+10x 时约 0.0035 rad，所以高倍镜里挑目标更准。
 
 **锁属于机器，不属于人**：通道是机甲（或 APC）身上的一个组件，机器死了锁跟着死，而线上
 的 `lock_target` / `locks` 只是给 HUD 的镜像。
@@ -193,8 +194,8 @@
 
 | 项目 | 数值 |
 | --- | --- |
-| 锁定圆圈 | 视口宽 5 %（`LOCK_FRAC`），基准视场 1.05 rad，倍率 1–20 |
-| 等效角半径 | 1x ≈ 0.051 rad，10x ≈ 0.0047 rad（视口宽高比 0.4–4） |
+| 锁定圆圈 | 视口宽 5 %（`LOCK_FRAC`），瞄准镜 1x 横向 ±40°（`HALF_FOV_H`），倍率 1–20 |
+| 等效角半径 | 1x ≈ 0.0419 rad，10x ≈ 0.0035 rad（与视口宽高比无关：圆圈是宽度的一份） |
 | 锁定距离 | 4000 m（两种弹相同） |
 | 最近锁定距离 | 20 m |
 | 锁定判据高度 | 车体几何中心（车高 50 %） |
@@ -222,8 +223,9 @@
   获取；原有准星圈、距离与保持锥继续生效。出膛后的攻顶重捕另走弹体物理视线。
 * **烟幕是掩体，不是打空**：断锁只是"看不见"，弹照飞它的剖面。
 * **步兵与平民锁不上**；`lockable` 是组件，所以残骸、飞弹、烟球也锁不上。
-* **没有候选就扣不动扳机**，HUD 读 `NO LOCK - IR SEEKER HAS NO TARGET` /
-  `NO LOCK - LASER HAS NO TARGET`，并放一声拒绝音。
+* **没有候选就扣不动扳机的是必须锁的那两种**（`@lock = 1`：攻顶弹、驾束弹），
+  HUD 读 `NO LOCK - IR SEEKER HAS NO TARGET` / `NO LOCK - LASER HAS NO TARGET`，
+  并放一声拒绝音；可锁可不锁的游荡弹药没有候选时照常发射。
 * **脱锁与重捕都不提示玩家**：服务器在 DEBUG 级别记两行（`... lost the lock ...:
   smoke|terrain on the line of sight` 与 `... re-locked on hull N ...`），客户端只让
   标记变淡或跳回车身。弹不再压向自己时，告警盘上的红指针和告警音会自己停。

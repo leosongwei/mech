@@ -234,7 +234,7 @@ public static class Netcode
             },
             ["lock"] = new Dictionary<string, object?>
             {
-                ["frac"] = Defs.LOCK_FRAC, ["fov"] = Defs.BASE_FOV,
+                ["frac"] = Defs.LOCK_FRAC,
             },
             ["zero"] = new Dictionary<string, object?>
             {
@@ -457,6 +457,15 @@ public static class Netcode
     public const float TIER_DEFAULT = 2000f;
     public const float TIER_DEAD_BAND = 1.15f;
 
+    /// <summary>rad, 50 deg: the cone the *pilot's own eye* is answered with, ten degrees
+    /// wider than the side's sensor cone (`Datalink.CONE`).  The sight is drawn 80 degrees
+    /// across at 1x (`Defs.HALF_FOV_H`), so a hull reaches the edge of the glass exactly
+    /// when it leaves the sensor cone - and the row would be gone while the machine was
+    /// still half on screen.  The wire answers the pilot's own eye to this angle instead:
+    /// the same 4 km and the same line-of-sight cast, ten degrees of margin at the edge of
+    /// the picture.</summary>
+    public const float WIRE_CONE = 0.87266f;
+
     /// <summary>One pilot's interest sphere: where his eye is, the hull that
     /// must never be dropped, and the ids the last frame carried (the dead
     /// band).  Owned by the connection, reused every frame.</summary>
@@ -581,10 +590,21 @@ public static class Netcode
             ? Shared.none : Shared.remembered;
     }
 
-    /// <summary>The snapshot sends a hull only while the side is looking at it: those rows
+    /// <summary>The snapshot sends a hull only while it is being looked at: those rows
     /// carry the entity's live position, so a remembered one would be an eye nobody has.
     /// The memory travels on the minimap instead, at the place it was last seen
-    /// (`contacts_bytes`).</summary>
+    /// (`contacts_bytes`).
+    ///
+    /// Two looks answer for a hull: the side's shared picture (`shared_unit`, the 40-degree
+    /// sensor cone) and - for the pilot whose frame this is - his own eye at `WIRE_CONE`,
+    /// wide enough to reach the edge of the glass.  Only the second one is his alone: it
+    /// puts no row in the side's table, so nothing about what an AI crew may react to
+    /// changes with the shape of a window.</summary>
+    private static bool wire_carries(World world, in SnapshotView v, Archetype a, int row, int eid)
+        => shared(world, v.faction, a, row, eid) == Shared.current
+           || (v.mech >= 0 && Systems.Datalink.sees(world, v.mech, eid, WIRE_CONE));
+
+    /// <summary>...and whether the *side* has a current look at it.</summary>
     private static bool shared_unit(World world, int faction, Archetype a, int row, int eid)
         => shared(world, faction, a, row, eid) == Shared.current;
 
@@ -645,7 +665,7 @@ public static class Netcode
             var slot = e.slot(eid);
             if (!slot.ok || !slot.a.has("pos")) continue;
             int et = slot.a.has("etype") ? slot.a.get_u8("etype", slot.row) : 0;
-            if (!v.all && !shared_unit(world, v.faction, slot.a, slot.row, eid)) continue;
+            if (!v.all && !wire_carries(world, v, slot.a, slot.row, eid)) continue;
             if (!inside(slot.a, slot.row, v, tier_of_unit(et), eid)) continue;
             ku[class_of(et)].Add(eid);
         }
@@ -892,11 +912,11 @@ public static class Netcode
                     u[13] = wpn.get(eid, 1);
                     // where the crew is looking; `yaw` / `pitch` above are the laid gun
                     F(_f(a, r, "sight_yaw")); F(_f(a, r, "sight_pitch"));
-                    // where the crew's *aperture* points, which for a mech crew is a
+                    // where the crew's *aperture* points, which for a crew is a
                     // different bearing from the gun's head (`Systems/AI/Watch.cs`).
-                    // A hull with no crew has no aperture: its eyes are its gun
-                    u[14] = (uint)_angle(a.has("gaze_yaw") ? _f(a, r, "gaze_yaw")
-                                                           : _f(a, r, "sight_yaw"));
+                    // A hull with no crew has no aperture: its eyes are its sight
+                    u[14] = (uint)_angle(a.has("gaze") ? _f(a, r, "gaze")
+                                                       : _f(a, r, "sight_yaw"));
                 }
                 break;
             case 1:
@@ -910,8 +930,8 @@ public static class Netcode
                     F(_f(a, r, "yaw")); F(_f(a, r, "pitch")); F(_f(a, r, "turret_yaw"));
                     F(_f(a, r, "vel", 0)); F(_f(a, r, "vel", 1)); F(_f(a, r, "vel", 2));
                     u[5] = (uint)_u16(_f(a, r, "hp"));
-                    u[6] = (uint)_angle(a.has("gaze_yaw") ? _f(a, r, "gaze_yaw")
-                                                          : _f(a, r, "turret_yaw"));
+                    u[6] = (uint)_angle(a.has("gaze") ? _f(a, r, "gaze")
+                                                      : _f(a, r, "turret_yaw"));
                 }
                 break;
             case 2:

@@ -7,8 +7,8 @@
 // heading and `pitch + freePitch * 0.8` its elevation, so the reticle is the
 // centre of the screen at every zoom.
 
-import { BASE_FOV } from '../../core/config.js';
-import { clamp, dirFrom, invert4, mat4 } from '../../core/math.js';
+import { HALF_FOV_H } from '../../core/config.js';
+import { clamp, dirFrom, invert4, mat4, vFov } from '../../core/math.js';
 import { makeCamera } from '../../render/camera.js';
 
 // The console's free camera (`g.freeCam`, the spec `app.freecam` holds): a fixed
@@ -46,7 +46,7 @@ export function freeCamera(app, cam, cw, ch, spec) {
   spec.look = [yaw, pitch];
   const dir = dirFrom(yaw, pitch);
   const aspect = cw / Math.max(1, ch);
-  const fov = clamp(BASE_FOV / (spec.zoom || 1), 0.02, BASE_FOV);
+  const fov = vFov(clamp(HALF_FOV_H / (spec.zoom || 1), 0.002, HALF_FOV_H), aspect);
   makeCamera(cam, eye, [eye[0] + dir[0], eye[1] + dir[1], eye[2] + dir[2]], fov,
     aspect, 0.4, app.renderer.far);
   cam.fov = fov;
@@ -106,7 +106,7 @@ export function camera(app, own, dt) {
   const dir = dirFrom(yaw, pitch);
   const eye = app.sightEye(own);
   const aspect = cw / Math.max(1, ch);
-  const fov = clamp(BASE_FOV / app.zoom, 0.02, BASE_FOV);
+  const fov = vFov(clamp(HALF_FOV_H / app.zoom, 0.002, HALF_FOV_H), aspect);
   makeCamera(cam, eye, [eye[0] + dir[0], eye[1] + dir[1], eye[2] + dir[2]], fov,
     aspect, 0.4, app.renderer.far);
   cam.fov = fov;

@@ -134,18 +134,19 @@ pitch 已经在手上时用 `FORWARD + p`。`b.put(PRIM.BOX, p, yaw, pitch, sx, 
 * **`at(b, mesh, e, yaw, pitch, ox, oy, oz, …)`**：把偏移按**同一个 yaw** 转出去
   （`x = e.x - sin·ox + cos·oz`，`z = e.z + cos·ox + sin·oz`），适合钉在车身上的东西——
   炮塔、管阵、轮子、腿。
-* **`headAt(b, mesh, e, hullYaw, syaw, spitch, right, up, fwd, …)`**：观瞄塔的专用路。
+* **`headAt(b, mesh, e, hullYaw, gaze, spitch, right, up, fwd, …)`**：观瞄塔的专用路。
   塔的枢轴由**车身 yaw** 定（`SIGHT_Z`，与 `defs.MECH_SIGHT_Z` 同一个数），只有从枢轴
-  出发的偏移（`right` / `up` / `fwd`，含俯仰）跟着 `syaw` / `spitch` 转——塔是绕柱子转，
+  出发的偏移（`right` / `up` / `fwd`，含俯仰）跟着 `gaze` / `spitch` 转——塔是绕柱子转，
   而绕着车公转就错了：把视角的角传给 `at` 画出来，头和柱子能差出一米半。`meshPitch`
-  留空时网格的俯仰就取 `spitch`。
+  留空时网格的俯仰就取 `spitch`。机甲的车顶塔就是机组那具**孔径**（`e.gaze`）：看哪儿与
+  打哪儿是两根轴（[../product/systems/ai.md](../product/systems/ai.md) §1.4），所以炮口
+  朝前时塔可以在前半球扫——这是玩家判断"对面看没看见我"的唯一读法。玩家的机器没有机组，
+  服务器在同一格写他自己的视线（`sight_yaw`），于是同一段模型既画自己的眼也画机组的眼。
 * **`postAt(b, mesh, e, hullYaw, faceYaw, ox, oy, oz, fx, …)`**：一根柱子上的另一具头。
   柱子的位置按 `hullYaw`（车身或炮塔）算，头自己的朝向按 `faceYaw` 算，`fx` 再让它沿**自己
-  的**朝向往前挪一点——观瞄头前面的那块玻璃就在那儿。机组的**孔径**（`e.gaze`）画在这条路
-  上：它与炮口是两根轴（[../product/systems/ai.md](../product/systems/ai.md) §1.4），所以
-  炮塔转到别处时它自己扫，这是玩家判断"对面看没看见我"的唯一读法。机甲在头顶柱子旁 0.86 m
-  处（`scene/units/mech.js`），装甲车在炮塔顶上（`scene/units/vehicle.js`）；步兵不画，因为
-  人体模型上没有可转的部件，而步兵行也不上线这个字段。
+  的**朝向往前挪一点——观瞄头前面的那块玻璃就在那儿。装甲车的孔径走这条路
+  （`scene/units/vehicle.js`，炮塔顶那一具）：它的炮塔是它自己的头，机组另有一具。步兵不画，
+  因为人体模型上没有可转的部件，而步兵行也不上线这个字段。
 * `SIGHT_Y`（5.05，与 `defs.MECH_EYE` 同一个数）是塔的光轴高度，座舱眼正坐在那里，
   所以自己的观瞄头不进绘制列表（`scene/units/mech.js` 的 `own`），别人的都画。
 

@@ -16,8 +16,8 @@
 // moment the server will actually fire) is what a solve starts from.  Aiming
 // reads the second; the picture reads the first.
 
-import { AIM_LINE, BASE_FOV, SNAP_HZ, TICK_HZ } from '../../core/config.js';
-import { clamp, dirFrom } from '../../core/math.js';
+import { AIM_LINE, HALF_FOV_H, SNAP_HZ, TICK_HZ } from '../../core/config.js';
+import { clamp, dirFrom, vFov } from '../../core/math.js';
 import { LEAD_RING } from '../../hud/index.js';
 import { leadPoint, zeroAt } from '../../core/fcs.js';
 import { predictImpact, sightPoint, unitSpheres } from '../../map/index.js';
@@ -297,9 +297,13 @@ export class Aim {
     return LEAD_RING * (app.aimAssist ? app.assistRing : 1);
   }
 
-  // The optics' own field of view, smoothed: what the target boxes are sized
-  // against.
+  // The view's own vertical field of view: what the target boxes are sized against,
+  // and the projection's own number.  The optics are anchored on their width, so the
+  // window's shape is what turns the magnification into a vertical angle.
   fov() {
-    return clamp(BASE_FOV / this.app.zoom, 0.02, BASE_FOV);
+    const { app } = this;
+    const canvas = app.renderer.canvas;
+    const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+    return vFov(clamp(HALF_FOV_H / app.zoom, 0.002, HALF_FOV_H), aspect);
   }
 }

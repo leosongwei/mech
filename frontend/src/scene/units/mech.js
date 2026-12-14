@@ -4,11 +4,11 @@
 //
 // The two halves that can disagree are drawn from two different angles - the
 // feet from `e.leg` (the direction of travel), the upper body from `e.yaw` -
-// and the sight head from a third, `e.syaw` / `e.spitch`.  The model reads all
+// and the sight head from a third, `e.gaze` / `e.spitch`.  The model reads all
 // three and draws the joint between them.
 
 import { PRIM } from '../../render/primitives.js';
-import { FORWARD, SIGHT_Z, at, headAt, postAt } from '../helpers.js';
+import { FORWARD, SIGHT_Z, at, headAt } from '../helpers.js';
 import { METAL, METAL_D, METAL_L, GLASS, SOOT, facColor } from '../palette.js';
 import { armModel } from '../arms.js';
 
@@ -87,19 +87,23 @@ export function mech(b, e, ctx) {
   at(b, PRIM.CYL, e, yaw, 0, 0, 4.24, 0.25, 0.70, 0.05, 0.70, METAL_L);
   if (!own) {
     // The head is a free turret: it stands on its pillar (whose axis is the
-    // sight's, `SIGHT_Z` behind the hull's) and answers the view while the hull
-    // is still coming round, so it is drawn on the *sight's* angles - the
-    // snapshot's `syaw` / `spitch`, not the hull's.  It turns about the pillar
-    // and tilts about its own centre, which is the eye point: nothing here can
-    // move the camera that sits in it.
-    const syaw = e.syaw === undefined ? yaw : e.syaw;
+    // sight's, `SIGHT_Z` behind the hull's) and turns while the hull is still
+    // coming round, so it is drawn on the *head's* angle - the snapshot's `gaze`,
+    // not the hull's.  It turns about the pillar and tilts about its own centre,
+    // which is the eye point: nothing here can move the camera that sits in it.
+    //
+    // One head, one bearing: this *is* the aperture.  A crew's eyes and its gun
+    // are two bearings (`Systems/AI/Watch.cs`), and the bearing a crew looks down
+    // is the one the wire's `gaze` carries - for a pilot's machine that is his own
+    // mouse, so the same byte answers both and no reader has to ask which it is.
     const spitch = e.spitch === undefined ? 0 : e.spitch;
+    const gaze = e.gaze === undefined ? yaw : e.gaze;
     // the pedestal and the hinge are the hull's: the pillar is a post, and the
     // head turns on top of it
     at(b, PRIM.CYL, e, yaw, 0, 0, 4.16, SIGHT_Z, 0.52, 0.20, 0.52, METAL_D);
     at(b, PRIM.BOX, e, yaw, 0, 0, 4.50, SIGHT_Z, 0.34, 0.56, 0.34, METAL_D);
-    headAt(b, PRIM.BOX, e, yaw, syaw, spitch, 0, 0, 0, 0.56, 0.62, 0.62, METAL_L);
-    headAt(b, PRIM.BOX, e, yaw, syaw, spitch, 0, 0.32, 0, 0.18, 0.10, 0.54, METAL_D);
+    headAt(b, PRIM.BOX, e, yaw, gaze, spitch, 0, 0, 0, 0.56, 0.62, 0.62, METAL_L);
+    headAt(b, PRIM.BOX, e, yaw, gaze, spitch, 0, 0.32, 0, 0.18, 0.10, 0.54, METAL_D);
     // One big sight window with a pair of small ones stacked beside it, set
     // into the head's front face - flush, so the block still reads as one
     // armoured box.  The big lens is the gunner's channel, the pair the
@@ -108,20 +112,11 @@ export function mech(b, e, ctx) {
     // (the windows are cylinders lying along the optical axis: their mesh
     // pitch is the forward one, tilted by the head's own elevation)
     const bore = FORWARD + spitch;
-    headAt(b, PRIM.CYL, e, yaw, syaw, spitch, 0.10, 0, 0.285, 0.36, 0.10, 0.36, GLASS, bore);
+    headAt(b, PRIM.CYL, e, yaw, gaze, spitch, 0.10, 0, 0.285, 0.36, 0.10, 0.36, GLASS, bore);
     for (const dy of [-0.16, 0.16]) {
-      headAt(b, PRIM.CYL, e, yaw, syaw, spitch, -0.20, dy, 0.285,
+      headAt(b, PRIM.CYL, e, yaw, gaze, spitch, -0.20, dy, 0.285,
         0.16, 0.10, 0.16, GLASS, bore);
     }
-    // The aperture: a second, smaller head on a post of its own beside the
-    // gunner's sight, and the only piece on the machine that turns on `gaze`.  A
-    // crew's eyes and its gun are two bearings (`Systems/AI/Watch.cs`), so this is
-    // what an opponent reads: a machine whose whisker is not on you has not seen
-    // you, however its gun happens to be pointed.
-    const gaze = e.gaze === undefined ? syaw : e.gaze;
-    at(b, PRIM.CYL, e, yaw, 0, 0.86, 4.28, 0.62, 0.20, 0.34, 0.20, METAL_D);
-    postAt(b, PRIM.BOX, e, yaw, gaze, 0.86, 4.56, 0.62, 0, 0.42, 0.26, 0.30, METAL_L);
-    postAt(b, PRIM.BOX, e, yaw, gaze, 0.86, 4.56, 0.62, 0.23, 0.06, 0.16, 0.22, GLASS);
   }
 
   // High, close-in weapon stations; module indices remain 2 / 3.

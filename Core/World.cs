@@ -43,7 +43,6 @@ public sealed class Player
     public int score;
     public float zoom = 1f;                  // optics magnification, mirrored for the IR seeker
     public float zero_range = Defs.ZERO_DEFAULT;   // sight setting, metres
-    public float aspect = 16f / 9f;
     public bool smoke_q;                     // one press of Q, consumed by Systems/Smoke.cs
     public float smoke_cd;                   // seconds until the next pull is allowed
     public int smoke_charges = Defs.SMOKE_CHARGES;

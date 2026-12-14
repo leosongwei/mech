@@ -17,7 +17,12 @@ export function checkDamage(app, own) {
 }
 
 // an IR missile cannot leave the tube without a solid lock: tell the pilot
-// instead of silently swallowing the trigger
+// instead of silently swallowing the trigger.
+//
+// Only the tier that *needs* the lock (`lock = 1`) says this.  A loitering
+// munition is `lock = 2`: with nothing locked the pull is a launch onto the
+// ground the cross points at (`Systems/Weapons.cs`), so a refusal here would be
+// a lie about a round that just left the rail.
 export function noLockFeedback(app, own, dt) {
   if (!own) return;
   app.denyTimer = (app.denyTimer || 0) - dt;
@@ -25,7 +30,7 @@ export function noLockFeedback(app, own, dt) {
   for (let arm = 0; arm < 2; arm++) {
     if (!fire[arm]) continue;
     const wd = app.defs.weapons[own.weapon[arm]];
-    if (!wd || !wd.lock) continue;
+    if (!wd || wd.lock !== 1) continue;
     const m = app.net.meta || {};
     if (m.lock_target >= 0) continue;
     if (app.denyTimer > 0) continue;

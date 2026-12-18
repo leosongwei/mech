@@ -6,7 +6,7 @@
 > **代码**：`frontend/models/`（`.sculta` 与导出的 `.glb`）、`frontend/src/render/glb.js`、
 > `render/rig.js`、`scene/models.js`、`frontend/webpack.config.js`
 > **实例**：`frontend/models/apc.sculta`
-> **核对**：1.55.5 / 2026-12-18
+> **核对**：1.55.4 / 2026-12-18
 
 客户端装模型的机制（切组、合并、逐顶点色）写在 [client.md](client.md) §6.2；本页是**动手**
 那一半：命令、约定、坑。

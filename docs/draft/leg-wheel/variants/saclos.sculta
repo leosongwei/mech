@@ -1,0 +1,205 @@
+# Wheel-leg mech: a narrow faceted hull with a boat bow, four plain
+# two-segment legs splayed to a 4 m track, a steered low-poly wheel at the end
+# of each leg, a small traversing turret and weapon stations hung off its
+# sides in the style the client draws the mech's arms.
+#
+# Frame: X forward, Y left, Z up, metres, origin on the traverse axis at ground.
+#
+# Running gear from the 12 t / 2 g brief: 1.10 m wheels, 0.60 m tread, 4.0 m
+# track, 2.8 m wheelbase.
+units("m")
+
+ARMOR = (0.44, 0.46, 0.48)
+DARK  = (0.28, 0.30, 0.33)
+LIGHT = (0.58, 0.60, 0.63)
+GLASS = (0.10, 0.19, 0.25)
+RUB   = (0.075, 0.075, 0.085)
+GUN   = (0.12, 0.12, 0.13)
+FAC   = (0.84, 0.22, 0.16)
+
+def am(m) = m | mat("armor", color=ARMOR, metallic=0.55, roughness=0.45)
+def dk(m) = m | mat("dark",  color=DARK,  metallic=0.40, roughness=0.50)
+def lt(m) = m | mat("plate", color=LIGHT, metallic=0.55, roughness=0.40)
+def gl(m) = m | mat("glass", color=GLASS, metallic=0.10, roughness=0.15)
+def rb(m) = m | mat("rubber", color=RUB, metallic=0.05, roughness=0.90)
+def fc(m) = m | mat("panel", color=FAC, metallic=0.15, roughness=0.55)
+def gn(m) = m | mat("gun", color=GUN, metallic=0.70, roughness=0.30)
+
+# ---- leg geometry, in the leg's own frame at the hip, outward along +Y ------
+KNY = 0.90
+KNZ = 0.42
+ANY = 1.42
+ANZ = -0.63
+HUY = 1.42
+HUZ = -1.50
+RAKE = 12
+CY = cos(RAKE * pi / 180)
+SY = sin(RAKE * pi / 180)
+
+HIX = 1.10
+HIY = 0.60
+HIZ = 2.05
+KNX = HIX + KNY * SY
+KNYW = HIY + KNY * CY
+KNZ_W = HIZ + KNZ
+ANX = HIX + ANY * SY
+ANYW = HIY + ANY * CY
+ANZ_W = HIZ + ANZ
+HUX = HIX + HUY * SY
+HUYW = HIY + HUY * CY
+HUZ_W = HIZ + HUZ
+
+# ---- hull -------------------------------------------------------------------
+# A chamfered box, 1.36 m across, 2.40 m long: the bow is a boat-bow frustum
+# off its front plate, the way the APC's is.
+hull = am(box(2.40, 1.36, 1.55) | bevel(vertical, 0.10, segs=1) | move(-0.15, 0, 1.775))
+
+_bowp = loft([(0.0, [(-0.68, -0.775), (0.68, -0.775), (0.68, 0.775), (-0.68, 0.775)]),
+              (1.00, [(-0.30, -0.36), (0.30, -0.36), (0.30, 0.36), (-0.30, 0.36)])])
+bow = am(_bowp | rot(90, 0, 90) | move(1.05, 0, 1.775))
+
+# Side slabs and the side's colour above them.
+_slab = am(box(1.80, 0.10, 0.62) | bevel(vertical, 0.05) | move(-0.20, 0, 1.46))
+inst(_slab, at=[(0, 0.71, 0), (0, -0.71, 0)], name="slab", group="body")
+_stripe = fc(box(1.50, 0.07, 0.22) | move(-0.20, 0, 2.26))
+inst(_stripe, at=[(0, 0.69, 0), (0, -0.69, 0)], name="stripe", group="body")
+
+# Engine louvres on the tail plate.
+_vent = dk(box(0.10, 0.80, 0.06))
+inst(_vent, at=[(-1.36, 0, 1.56), (-1.34, 0, 1.82), (-1.30, 0, 2.08)],
+     name="vent", group="body")
+
+# Static hip housings: an octagonal collar on each corner the leg turns in.
+_sh = dk(cyl(0.29, 0.48, segs=8, axis=x))
+inst(_sh, at=[(HIX, 0.62, HIZ), (HIX, -0.62, HIZ),
+              (-HIX, 0.62, HIZ), (-HIX, -0.62, HIZ)],
+     name="shoulder", group="body")
+
+# Traverse race on the roof.
+ring = dk(cyl(0.44, 0.14, segs=12) | move(0, 0, 2.62))
+
+# ---- legs: two plain beams and a steered wheel --------------------------------
+def beam(y1, z1, y2, z2, w, t) = box(w, sqrt((y2-y1)*(y2-y1)+(z2-z1)*(z2-z1)), t) | rot(atan2(z2-z1, y2-y1)*180/pi, 0, 0) | move(0, (y1+y2)/2, (z1+z2)/2)
+
+_thigh = am(union([
+  dk(cyl(0.27, 0.44, segs=8, axis=x)),
+  beam(0, 0, KNY, KNZ, 0.40, 0.32),
+  dk(cyl(0.24, 0.38, segs=8, axis=x) | move(0, KNY, KNZ))]))
+
+_shin = am(union([
+  dk(cyl(0.23, 0.34, segs=8, axis=x) | move(0, KNY, KNZ)),
+  beam(KNY, KNZ, ANY, ANZ, 0.37, 0.30),
+  box(0.40, 0.36, 0.30) | move(0, ANY, ANZ)]))
+
+# Steering knuckle, authored in the world frame so the fork stays square to the
+# wheel: the yoke rides the tyre's crown, one plate inboard of it, the axle
+# stub bridging plate and hub.  Outboard is the hub motor, and that turns with
+# the wheel.
+_yoke  = am(box(0.38, 0.95, 0.16) | move(ANX, HUYW + 0.06, 1.22))
+_plate = dk(box(0.30, 0.09, 0.78) | move(HUX, HUYW - 0.37, 0.86))
+_arm   = dk(box(0.20, 0.09, 0.86) | move(HUX, HUYW + 0.49, 0.90))
+_cap   = lt(cyl(0.15, 0.08, segs=8, axis=y) | move(HUX, HUYW + 0.42, 0.55))
+_steer = am(union([
+  dk(cyl(0.14, 0.22, segs=8) | move(ANX, ANYW, 1.26)),
+  _yoke,
+  _plate,
+  _arm,
+  _cap,
+  dk(cyl(0.08, 0.87, segs=8, axis=y) | move(HUX, HUYW + 0.045, 0.55))]))
+
+# The wheel: a ten-sided tyre whose flats sit on the 0.55 m rolling radius, a
+# rim, and the hub motor's rotor drum on its outboard face - the drum and its
+# bolt ring turn with the wheel, the stator and its cap hang off the knuckle.
+_tyre = rb(revolve([(0.284, -0.30), (0.526, -0.30), (0.578, -0.16), (0.578, 0.16),
+                    (0.526, 0.30), (0.284, 0.30), (0.284, -0.30)], segs=10))
+_drum = lt(cyl(0.33, 0.10, segs=8) | move(0, 0, -0.35))
+_bolts = [dk(cyl(0.038, 0.05, segs=6)
+             | move(0.23 * cos(60 * i * pi / 180), 0.23 * sin(60 * i * pi / 180), -0.42))
+          for i in range(6)]
+_wheel = union([_tyre, dk(cyl(0.29, 0.54, segs=10)), _drum] + _bolts)
+
+# ---- turret ------------------------------------------------------------------
+# Raised so the tallest station (the 105 mm box, 1.40 m) hangs clear of the roof.
+_tp = [(-0.50, 2.68), (0.42, 2.68), (0.58, 2.84), (0.50, 3.55),
+       (-0.38, 3.55), (-0.52, 3.05)]
+turret_body = am(extrude2d(_tp, -0.42, 0.42) | bevel(vertical, 0.05, segs=1)
+  | rot(90, 0, 0))
+hatch = fc(box(0.34, 0.34, 0.08) | move(0.16, -0.20, 3.58))
+mast  = dk(cyl(0.03, 0.80, segs=6) | move(-0.42, -0.26, 3.92))
+
+# ---- weapon stations, drawn the way the client draws the mech's arms ---------
+# Trunnion across the turret at 2.86 m, a bracket out each side, a shoulder ball,
+# then the station itself: 30 mm on the left, the other arm's weapon on the right.
+TRZ = 3.36
+OUT = 0.88
+trunnion = dk(cyl(0.09, 1.78, segs=8, axis=y) | move(0.05, 0, TRZ))
+_bracket = dk(box(0.30, 0.30, 0.46) | move(0.05, 0.68, TRZ))
+bracket_l = _bracket
+bracket_r = _bracket | scale(1, -1, 1)
+_ball = dk(sphere(0.33, segs=12, rings=8))
+inst(_ball, at=[(0.05, OUT, TRZ), (0.05, -OUT, TRZ)],
+     name="shoulder", group="body/turret/gun")
+
+# Left arm: the 30 mm autocannon (station box 1.65 x 0.62 x 0.70, 3.2 m barrel).
+station = am(box(1.65, 0.62, 0.70) | bevel(vertical, 0.05) | move(0.30, OUT, TRZ))
+barrel  = gn(cyl(0.085, 3.20, segs=8, axis=x) | move(2.55, OUT, TRZ))
+brake   = dk(cyl(0.14, 0.42, segs=8, axis=x) | move(4.33, OUT, TRZ))
+
+# Commander's panoramic sight: the mech's own tower (not the APC's low sight) -
+# a base ring on the roof, a pedestal, the head 0.56 x 0.62 x 0.62 with one big
+# lens and a stacked pair, and a dark cap on top.
+post = dk(cyl(0.26, 0.20, segs=12) | move(-0.20, 0.05, 3.62))
+ped  = dk(box(0.34, 0.34, 0.56) | move(-0.20, 0.05, 3.94))
+head = lt(box(0.56, 0.62, 0.62) | move(-0.20, 0.05, 4.53))
+cap  = dk(box(0.18, 0.54, 0.10) | move(-0.20, 0.05, 4.85))
+lens = gl(cyl(0.18, 0.10, segs=12, axis=x) | move(0.085, -0.05, 4.53))
+_sml = gl(cyl(0.08, 0.10, segs=10, axis=x))
+inst(_sml, at=[(0.085, 0.25, 4.69), (0.085, 0.25, 4.37)],
+     name="lens2", group="body/turret/sight")
+
+# ---- right arm -----------------------------------------------------------------
+# SACLOS ATGM: 4 x 4 tubes, bore 0.207, pitch 0.238, box 1.05 x 0.97 x 0.97
+arm_box = fc(box(1.05, 0.97, 0.97) | bevel(vertical, 0.05) | move(0.05, -0.88, 3.36))
+_cell = gn(cyl(0.1035, 1.55, segs=6, axis=x))
+inst(_cell, at=[(0.05, -0.88 + (i % 4 - 1.5) * 0.238, 3.36 + (i // 4 - 1.5) * 0.238) for i in range(16)],
+     name="cell", group="body/turret/gun")
+
+# ---- four legs ---------------------------------------------------------------
+thigh_fl = _thigh | rot(0, 0, -RAKE) | move(HIX, HIY, HIZ)
+thigh_fr = _thigh | rot(0, 0, -RAKE) | scale(1, -1, 1) | move(HIX, -HIY, HIZ)
+thigh_rl = _thigh | rot(0, 0, RAKE) | move(-HIX, HIY, HIZ)
+thigh_rr = _thigh | rot(0, 0, RAKE) | scale(1, -1, 1) | move(-HIX, -HIY, HIZ)
+shin_fl  = _shin  | rot(0, 0, -RAKE) | move(HIX, HIY, HIZ)
+shin_fr  = _shin  | rot(0, 0, -RAKE) | scale(1, -1, 1) | move(HIX, -HIY, HIZ)
+shin_rl  = _shin  | rot(0, 0, RAKE) | move(-HIX, HIY, HIZ)
+shin_rr  = _shin  | rot(0, 0, RAKE) | scale(1, -1, 1) | move(-HIX, -HIY, HIZ)
+steer_fl = _steer
+steer_fr = _steer | scale(1, -1, 1)
+steer_rl = _steer | move(-2 * HUX, 0, 0)
+steer_rr = _steer | scale(1, -1, 1) | move(-2 * HUX, 0, 0)
+wheel_fl = _wheel | rot(90, 0, 0) | move(HUX, HUYW, HUZ_W)
+wheel_fr = _wheel | rot(90, 0, 0) | scale(1, -1, 1) | move(HUX, -HUYW, HUZ_W)
+wheel_rl = _wheel | rot(90, 0, 0) | move(-HUX, HUYW, HUZ_W)
+wheel_rr = _wheel | rot(90, 0, 0) | scale(1, -1, 1) | move(-HUX, -HUYW, HUZ_W)
+
+# ---- hierarchy ---------------------------------------------------------------
+group("body", ["hull", "bow", "ring"], pivot="origin")
+group("body/leg_fl", ["thigh_fl"], pivot=(HIX, HIY, HIZ))
+group("body/leg_fl/knee_fl", ["shin_fl"], pivot=(KNX, KNYW, KNZ_W))
+group("body/leg_fl/knee_fl/steer_fl", ["steer_fl"], pivot=(ANX, ANYW, ANZ_W))
+group("body/leg_fl/knee_fl/steer_fl/wheel_fl", ["wheel_fl"], pivot=(HUX, HUYW, HUZ_W))
+group("body/leg_fr", ["thigh_fr"], pivot=(HIX, -HIY, HIZ))
+group("body/leg_fr/knee_fr", ["shin_fr"], pivot=(KNX, -KNYW, KNZ_W))
+group("body/leg_fr/knee_fr/steer_fr", ["steer_fr"], pivot=(ANX, -ANYW, ANZ_W))
+group("body/leg_fr/knee_fr/steer_fr/wheel_fr", ["wheel_fr"], pivot=(HUX, -HUYW, HUZ_W))
+group("body/leg_rl", ["thigh_rl"], pivot=(-HIX, HIY, HIZ))
+group("body/leg_rl/knee_rl", ["shin_rl"], pivot=(-KNX, KNYW, KNZ_W))
+group("body/leg_rl/knee_rl/steer_rl", ["steer_rl"], pivot=(-ANX, ANYW, ANZ_W))
+group("body/leg_rl/knee_rl/steer_rl/wheel_rl", ["wheel_rl"], pivot=(-HUX, HUYW, HUZ_W))
+group("body/leg_rr", ["thigh_rr"], pivot=(-HIX, -HIY, HIZ))
+group("body/leg_rr/knee_rr", ["shin_rr"], pivot=(-KNX, -KNYW, KNZ_W))
+group("body/leg_rr/knee_rr/steer_rr", ["steer_rr"], pivot=(-ANX, -ANYW, ANZ_W))
+group("body/leg_rr/knee_rr/steer_rr/wheel_rr", ["wheel_rr"], pivot=(-HUX, -HUYW, HUZ_W))
+group("body/turret", ["turret_body", "hatch", "mast"], pivot=(0, 0, 2.68))
+group("body/turret/gun", ["trunnion", "bracket_l", "bracket_r", "station", "barrel", "brake", "arm_box"], pivot=(0.05, 0, 3.36))
+group("body/turret/sight", ["head", "lens", "post", "ped", "cap"], pivot=(-0.20, 0.05, 3.55))

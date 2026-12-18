@@ -31,6 +31,9 @@ module.exports = {
       // the Material Symbols subset from src/icons.js: copy it out as-is, the
       // FontFace API in the client loads it at runtime
       { test: /\.woff2$/, type: 'asset/resource', generator: { filename: 'vendor/[name][ext]' } },
+      // the GLB models (`models/*.glb`, written by `npm run models`): copied
+      // out as-is, `scene/models.js` fetches them at boot
+      { test: /\.glb$/, type: 'asset/resource', generator: { filename: 'models/[name][ext]' } },
     ],
   },
   plugins: [

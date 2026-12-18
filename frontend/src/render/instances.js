@@ -40,7 +40,7 @@ function instanceGeometry(base) {
 }
 
 export class Layer {
-  constructor(prim, cap, material, order = 0) {
+  constructor(prim, geometry, cap, material, order = 0) {
     this.prim = prim;
     this.cap = cap;
     this.count = 0;
@@ -48,7 +48,7 @@ export class Layer {
     this.data = new Float32Array(cap * STRIDE_FLOATS);
     this.buffer = new InstancedInterleavedBuffer(this.data, STRIDE_FLOATS, 1);
     this.buffer.setUsage(DynamicDrawUsage);
-    this.geometry = instanceGeometry(PRIMS[prim].geometry);
+    this.geometry = instanceGeometry(geometry);
     this.geometry.setAttribute('iMatrix', new InterleavedBufferAttribute(this.buffer, 16, 0));
     this.geometry.setAttribute('iColor', new InterleavedBufferAttribute(this.buffer, 4, 16));
     this.mesh = new ThreeMesh(this.geometry, material);
@@ -101,8 +101,8 @@ export class Layer {
 // A layer whose contents are written once, at build time (`props.js`): the
 // buffer is allocated at its exact size and uploaded once.
 export class StaticLayer extends Layer {
-  constructor(prim, cap, material, order = 0) {
-    super(prim, cap, material, order);
+  constructor(prim, geometry, cap, material, order = 0) {
+    super(prim, geometry, cap, material, order);
     this.buffer.setUsage(StaticDrawUsage);
     this.filled = 0;
   }
@@ -134,10 +134,20 @@ export class StaticLayer extends Layer {
 // the ground behind them, the blended ones after everything solid.
 export class Bodies {
   constructor(opaqueMaterial, blendedMaterial, opaqueOrder, blendedOrder) {
-    // the material is asked for by primitive index: a material is compiled per
+    // the material is asked for by primitive: a material is compiled per
     // primitive, because a primitive's shape decides what its program does
-    this.opaque = PRIMS.map((p, i) => new Layer(i, p.cap, opaqueMaterial(i), opaqueOrder));
-    this.blended = PRIMS.map((p, i) => new Layer(i, BLENDED_CAP, blendedMaterial(i), blendedOrder));
+    this.opaqueOrder = opaqueOrder;
+    this.opaque = PRIMS.map((p, i) => new Layer(i, p.geometry, p.cap, opaqueMaterial(p), opaqueOrder));
+    this.blended = PRIMS.map((p, i) => new Layer(i, p.geometry, BLENDED_CAP, blendedMaterial(i), blendedOrder));
+  }
+
+  // A mesh that arrives with a model (a GLB read at boot) joins the opaque
+  // set: a primitive index of its own, a layer of its own, and the same
+  // program every other standing body is drawn with.
+  add(geometry, cap, material) {
+    const prim = this.opaque.length;
+    this.opaque.push(new Layer(prim, geometry, cap, material, this.opaqueOrder));
+    return prim;
   }
 
   meshes() {
@@ -155,6 +165,20 @@ export class Bodies {
     layer.data[off + 17] = g;
     layer.data[off + 18] = b;
     layer.data[off + 19] = a;
+  }
+
+  // A body whose matrix the model composed itself: a node of a loaded model
+  // (`render/rig.js`) arrives with its own world matrix rather than a pose.
+  putMatrix(prim, m, at, r, g, b, a = 1) {
+    const layer = this.opaque[prim];
+    const off = layer.slot();
+    if (off < 0) return;
+    const data = layer.data;
+    for (let i = 0; i < 16; i++) data[off + i] = m[at + i];
+    data[off + 16] = r;
+    data[off + 17] = g;
+    data[off + 18] = b;
+    data[off + 19] = a;
   }
 
   // A blended sprite: dirt, sparks, fire, a missile's trail.

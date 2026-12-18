@@ -2,68 +2,54 @@
 // burnt hulk it becomes and the command base.
 //
 // An APC is the one chassis whose turret is its own: `e.yaw` is the hull it
-// drives on and `e.turret` is where the gun points, so its barrel and its
-// muzzle flash go out along the *elevated* turret bore while the wheels stay
-// under the hull's ground track.
+// drives on, `e.turret` is where the gun points and `e.gaze` is where the
+// crew's aperture looks, so its parts hang off three joints of the model
+// (`frontend/models/apc.sculta`) while the wheels stay under the hull's ground
+// track.  The bore elevates about the gun's trunnion, and the muzzle flash goes
+// out along the elevated bore.
 
 import { PRIM } from '../../render/primitives.js';
-import { FORWARD, at, postAt } from '../helpers.js';
-import { METAL, METAL_D, METAL_L, GLASS, HULK, SOOT, facColor, dim } from '../palette.js';
+import { compose } from '../../core/math.js';
+import { at } from '../helpers.js';
+import { HULK, SOOT, facColor, dim } from '../palette.js';
+import { models } from '../models.js';
 
-// A wheel: a cylinder laid on its side, axle along the hull's right axis.
-// Ry(yaw + pi/2) * Rz(FORWARD) puts the cylinder's Y axis on the right vector;
-// `at` turns the offset with that same yaw, so the hull-frame (forward, right)
-// pair goes in as (-forward, right). The hub is a wider, lighter cylinder so
-// its faces stand a centimetre proud of the tyre on each side.
-function wheel(b, e, yaw, f, r) {
-  at(b, PRIM.CYL, e, yaw + Math.PI / 2, FORWARD, -f, 0.6, r, 1.2, 0.5, 1.2, [0.08, 0.08, 0.09]);
-  at(b, PRIM.CYL, e, yaw + Math.PI / 2, FORWARD, -f, 0.6, r, 0.55, 0.52, 0.55, METAL_D);
-}
+// The rig is posed in place: one matrix for the hull and a flat list of joint
+// triples, both rewritten for every carrier the frame draws rather than
+// allocated per entity.  `TINT.panel` is the roof panel's colour, which is the
+// side's rather than the file's.
+const POSE = new Float32Array(16);
+const JOINTS = [];
+const TINT = { panel: [0, 0, 0] };
 
-// The 6x6 gun carrier, in the JAGUAR's proportions: one box hull with a low
-// boat-bow frustum on its front and the vision slit in the plate above it,
-// one front axle and a close rear pair, a boxy turret with a long gun and a
-// sight block.
+// The 6x6 gun carrier, as the rig in `frontend/models/apc.sculta`: hull, bow,
+// armour panel, six wheels, turret, gun and crew's aperture.  A model that has
+// not landed yet (or whose file was not shipped) leaves the sky empty rather
+// than drawing a machine the rest of the build does not have.
 export function apc(b, e, ctx) {
-  const fac = facColor(e);
-  const yaw = e.yaw;
-  const tYaw = e.turret;
-  // The hull sits 0.5 m forward of the turret pivot, which puts the turret
-  // aft on the roof while its traverse axis stays on the entity origin.
-  at(b, PRIM.BOX, e, yaw, 0, 0, 1.3, -0.4, 3.8, 1.5, 2.9, METAL);
-  // The bow is added armour, so it sits low: its rear face spans the hull's
-  // front from the belly up to 1.6 m, leaving a vertical band of hull plate
-  // above it, and 1.2 m forward it keeps a nose plate at 45% height and 52%
-  // width - a frustum from the front, a trapezoid from the side.
-  at(b, PRIM.PROW, e, yaw, 0, 0, 1.075, 2.1, 1.2, 1.05, 2.9, METAL);
-  // The vision slit is cut into that band of hull plate above the bow,
-  // 8 cm proud of the front face.
-  at(b, PRIM.BOX, e, yaw, 0, 0, 1.82, 1.53, 0.1, 0.24, 2.3, GLASS);
-  at(b, PRIM.BOX, e, yaw, 0, 0, 1.78, -0.5, 3.2, 0.6, 2.5, fac);
-  for (const s of [-1, 1]) {
-    at(b, PRIM.CYL, e, yaw, 0, s * 0.55, 2.10, -1.1, 0.65, 0.07, 0.65, METAL_D);
-    // one front axle under the bow, a close pair at the rear
-    for (const f of [1.35, -0.25, -1.35]) wheel(b, e, yaw, f, s * 1.55);
-  }
-  // The turret box stays level; only the bore elevates. Barrel and flash go
-  // out along the *elevated* bore from a pivot 0.5 m forward of the turret
-  // centre (`at` lays an offset out in the yaw plane).
+  const rig = models.apc;
+  if (!rig) return;
+  compose(POSE, e.x, e.y, e.z, e.yaw, 0, 1, 1, 1);
+  // A carrier whose aperture has not been reported looks where its gun does.
+  const gaze = e.gaze === undefined ? e.turret : e.gaze;
   const cp = Math.cos(e.pitch), sp = Math.sin(e.pitch);
-  at(b, PRIM.BOX, e, tYaw, 0, 0, 2.45, 0.3, 1.8, 0.75, 2.0, METAL_L);
-  at(b, PRIM.BOX, e, tYaw, 0, 0.55, 2.98, 0.05, 0.5, 0.35, 0.5, METAL_D);
-  at(b, PRIM.BOX, e, tYaw, 0, 0.55, 2.98, 0.31, 0.06, 0.2, 0.3, GLASS);
-  at(b, PRIM.CYL, e, tYaw, FORWARD + e.pitch, 0, 2.45 + 1.4 * sp, 0.8 + 1.4 * cp,
-    0.2, 2.8, 0.2, [0.12, 0.12, 0.13]);
-  // The crew's aperture, on the turret roof and gimballed on its own bearing: the
-  // post turns with the turret, the head with `gaze` (`Systems/AI/Watch.cs`).  A
-  // carrier whose whisker is off you has not seen you, whatever its gun is doing.
-  const gaze = e.gaze === undefined ? tYaw : e.gaze;
-  at(b, PRIM.CYL, e, tYaw, 0, -0.55, 2.92, 0.72, 0.18, 0.28, 0.18, METAL_D);
-  postAt(b, PRIM.BOX, e, tYaw, gaze, -0.55, 3.14, 0.72, 0, 0.38, 0.22, 0.26, METAL_L);
-  postAt(b, PRIM.BOX, e, tYaw, gaze, -0.55, 3.14, 0.72, 0.21, 0.05, 0.14, 0.18, GLASS);
+  const fac = facColor(e);
+  TINT.panel[0] = fac[0];
+  TINT.panel[1] = fac[1];
+  TINT.panel[2] = fac[2];
+  // Each joint is the world angle the wire sends turned back into its parent's
+  // frame: the client's yaw is a negative turn about +Y, its pitch a positive
+  // turn about +Z (`render/rig.js`).
+  JOINTS.length = 0;
+  JOINTS.push('turret', 'y', e.yaw - e.turret,
+    'gun', 'z', e.pitch,
+    'sight', 'y', e.turret - gaze);
+  rig.pose(b, POSE, JOINTS, TINT);
   const af = ctx.flashes && ctx.flashes.get(e.id);
   if (af) {
-    at(b, PRIM.SPHERE, e, tYaw, e.pitch, 0, 2.45 + 3.0 * sp, 0.8 + 3.0 * cp,
+    // on the bore's mouth: the same point a round leaves from (`Defs.APC_*`), so
+    // the flash and the spawned round are one place
+    at(b, PRIM.SPHERE, e, e.turret, e.pitch, 0, 2.45 + 1.6 * sp, 0.6 + 1.6 * cp,
       0.8, 0.8, 0.8, [1.0, 0.85, 0.4]);
   }
 }

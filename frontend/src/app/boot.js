@@ -11,6 +11,7 @@ import { NAME_KEY } from '../core/config.js';
 import { load, save } from '../core/storage.js';
 import { onFx } from '../fx/dispatch.js';
 import { MapData } from '../map/index.js';
+import { loadModels } from '../scene/models.js';
 import { hudClick, lockPointer, onUiClick } from './panels.js';
 import { closeShop, confirmShop, toggleShop } from './systems/shop.js';
 import { toggleAssist, toggleSettings } from './systems/settings.js';
@@ -57,6 +58,9 @@ export async function boot(app) {
     app.map = await MapData.load(init.map, init.lanes);
     app.renderer.setMap(app.map);
     app.hud.setMap(app.map);
+    // the GLB models join the body set before the first frame is drawn, so a
+    // carrier never appears a frame late or without its hull
+    await loadModels(app.renderer);
     status(app, 'READY');
     app.net.onFx = (evs) => onFx(app, evs);
     app.net.onMessage = (msg) => {

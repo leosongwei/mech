@@ -29,7 +29,7 @@
 //   w - monotone over the [1, 1.1] the pieces live in, where the world's 32 km
 //   scale would put every one of them at the same depth value.
 
-import { PRIM, OVERLAY_CAP } from './primitives.js';
+import { PRIM, PRIMS, OVERLAY_CAP } from './primitives.js';
 import { Layer } from './instances.js';
 import { overlayMaterial } from './materials.js';
 
@@ -55,7 +55,7 @@ export class Overlay {
     this.layers = PIECES.map((p) => {
       const material = overlayMaterial();
       material.uniforms.uPiece.value = p.piece;
-      return new Layer(p.prim, OVERLAY_CAP, material, order + p.layer);
+      return new Layer(p.prim, PRIMS[p.prim].geometry, OVERLAY_CAP, material, order + p.layer);
     });
     // the light those pieces are drawn under, folded into their frame once a
     // frame by the rwr system; this default is the world's sun until the first

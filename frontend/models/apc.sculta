@@ -1,0 +1,88 @@
+# The 6x6 gun carrier, authored with Sculta and exported as `apc.glb`
+# (`./npm.sh run models`), the rig the client draws with `render/glb.js`.
+#
+# Frame: X forward, Y left, Z up, metres, origin on the turret traverse axis at
+# ground level.  The export turns that into glTF's Y-up frame (X forward, Y up,
+# Z right), which is the frame the body program draws in.
+#
+# Three joints hang off the hull, each a node of the GLB whose origin sits on
+# its own axis: the turret on the traverse axis, the gun on its trunnion (a
+# third of the way back from the turret's front plate), and the crew's aperture
+# on its post under the turret roof.
+units("m")
+
+ARMOR = (0.44, 0.46, 0.48)
+DARK  = (0.28, 0.30, 0.33)
+LIGHT = (0.58, 0.60, 0.63)
+GLASS = (0.10, 0.19, 0.25)
+FAC   = (0.84, 0.22, 0.16)
+
+# The hull, 3.8 m long, 2.9 m wide, 1.5 m tall, its belly 0.55 m off the ground
+# and its centre 0.4 m ahead of the traverse axis.
+hull = box(3.8, 2.9, 1.5) | move(-0.4, 0, 1.3)
+  | mat("armor", color=ARMOR, metallic=0.55, roughness=0.45)
+
+# The armour panel on the roof, in the side's colour.
+crown = box(3.2, 2.5, 0.6) | move(-0.5, 0, 1.78)
+  | mat("panel", color=FAC, metallic=0.15, roughness=0.55)
+
+# Bow: a boat-bow frustum 1.2 m long whose rear face spans the hull's front
+# plate from the belly to 1.6 m, its nose at 52% of the width and 45% of the
+# height.
+_bow = loft([(0.0, [(-1.45, -0.525), (1.45, -0.525), (1.45, 0.525), (-1.45, 0.525)]),
+             (1.2, [(-0.754, -0.236), (0.754, -0.236), (0.754, 0.236), (-0.754, 0.236)])])
+bow = _bow | rot(90, 0, 90) | move(1.5, 0, 1.075)
+  | mat("armor", color=ARMOR, metallic=0.55, roughness=0.45)
+
+# The vision slit in the band of hull plate above the bow, 8 cm proud of it.
+slit = box(0.1, 2.3, 0.24) | move(1.53, 0, 1.82)
+  | mat("glass", color=GLASS, metallic=0.1, roughness=0.15)
+
+# Two roof hatches, one front axle and a close rear pair.  0.6 m wheels on a
+# 1.55 m track: their outer faces stand 35 cm proud of the 2.9 m hull.  The
+# rear pair is 1.25 m apart, 5 cm clear of each other.
+_hatch = cyl(0.325, 0.07, segs=24) | mat("dark", color=DARK, metallic=0.4, roughness=0.5)
+inst(_hatch, at=[(-1.1, 0.55, 2.10), (-1.1, -0.55, 2.10)], name="hatch", group="apc/body")
+
+_tyre = cyl(0.6, 0.5, segs=24, axis=y) | mat("rubber", color=(0.08, 0.08, 0.09), metallic=0.05, roughness=0.9)
+inst(_tyre, at=[(1.35, 1.55, 0.6), (1.35, -1.55, 0.6),
+                (-0.25, 1.55, 0.6), (-0.25, -1.55, 0.6),
+                (-1.50, 1.55, 0.6), (-1.50, -1.55, 0.6)], name="tyre", group="apc/body")
+
+_hub = cyl(0.275, 0.52, segs=24, axis=y) | mat("dark", color=DARK, metallic=0.4, roughness=0.5)
+inst(_hub, at=[(1.35, 1.55, 0.6), (1.35, -1.55, 0.6),
+               (-0.25, 1.55, 0.6), (-0.25, -1.55, 0.6),
+               (-1.50, 1.55, 0.6), (-1.50, -1.55, 0.6)], name="hub", group="apc/body")
+
+# The turret: a 1.8 x 2.0 x 0.75 box standing 0.025 m off the roof, its centre
+# 0.3 m aft of the traverse axis.
+turret_box = box(1.8, 2.0, 0.75) | move(0.3, 0, 2.45)
+  | mat("plate", color=LIGHT, metallic=0.55, roughness=0.4)
+
+# The gun's own sight block on the turret's right shoulder, lens facing forward.
+sight_block = box(0.5, 0.5, 0.35) | move(0.05, -0.55, 2.98)
+  | mat("dark", color=DARK, metallic=0.4, roughness=0.5)
+sight_lens = box(0.06, 0.3, 0.2) | move(0.31, -0.55, 2.98)
+  | mat("glass", color=GLASS, metallic=0.1, roughness=0.15)
+
+# The crew's aperture: a 0.28 m post on the turret's left shoulder and the head
+# it carries, 0.38 m long with the lens 0.21 m forward of the post axis.
+pillar = cyl(0.09, 0.28, segs=16) | move(0.72, 0.55, 2.92)
+  | mat("dark", color=DARK, metallic=0.4, roughness=0.5)
+head = box(0.38, 0.26, 0.22) | move(0.72, 0.55, 3.14)
+  | mat("plate", color=LIGHT, metallic=0.55, roughness=0.4)
+lens = box(0.05, 0.18, 0.14) | move(0.93, 0.55, 3.14)
+  | mat("glass", color=GLASS, metallic=0.1, roughness=0.15)
+
+# The gun: a 1.6 m bore of 0.2 m calibre whose breech sits on the trunnion - a
+# third of the way back from the turret's front plate - so the bore leaves the
+# turret's face instead of running through its roof as it elevates.
+barrel = cyl(0.1, 1.6, segs=20, axis=x) | move(1.4, 0, 2.45)
+  | mat("gun", color=(0.12, 0.12, 0.13), metallic=0.7, roughness=0.3)
+
+# The hierarchy.  `pivot` puts each node's origin on the axis it turns about
+# and leaves the geometry where it stands.
+group("apc/body", ["hull", "bow", "crown", "slit"], pivot="origin")
+group("apc/body/turret", ["turret_box", "sight_block", "sight_lens", "pillar"], pivot=(0, 0, 2.45))
+group("apc/body/turret/gun", ["barrel"], pivot=(0.6, 0, 2.45))
+group("apc/body/turret/sight", ["head", "lens"], pivot=(0.72, 0.55, 0))

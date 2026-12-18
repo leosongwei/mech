@@ -511,6 +511,13 @@ public static class Server
             {
                 FileProvider = new PhysicalFileProvider(ASSETS),
                 RequestPath = "/static",
+                // `.glb` is not in the default table, and an unknown extension
+                // is a 404 rather than a download: the client's models are the
+                // two lines below (`frontend/models/*.sculta` -> `assets/models`)
+                ContentTypeProvider = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider
+                {
+                    Mappings = { [".glb"] = "model/gltf-binary" },
+                },
             });
 
         app.MapGet("/", () =>

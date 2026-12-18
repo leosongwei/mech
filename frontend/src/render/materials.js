@@ -20,7 +20,6 @@ import { SKY_VS, SKY_FS } from './shaders/sky.js';
 import { FAR_VS, PATCH_VS, GROUND_FS } from './shaders/ground.js';
 import { ROAD_VS, ROAD_FS } from './shaders/road.js';
 import { OVERLAY_VS, OVERLAY_FS } from './shaders/overlay.js';
-import { PRIMS } from './primitives.js';
 
 // The sun is a fixed direction. Everything lit in the game is lit by it, and the
 // sky's glow is drawn on the same direction, so a hull's lit side and the sun in
@@ -44,15 +43,15 @@ export function frameUniforms() {
   };
 }
 
-// One instanced body program, compiled for the primitive it draws. `variant`
-// adds the two per-body behaviours and the impact pass's mask; the tables live
-// in `primitives.js` and in the caller, so a primitive's material is decided by
-// what the primitive is.
-export function bodyMaterial(U, prim, { dither = false, transparent = false } = {}) {
-  const info = PRIMS[prim];
+// One instanced body program, compiled for the primitive it draws. `info` is
+// that primitive's entry - its shape decides what the program does, and a mesh
+// that arrived with a model carries the same two flags - and `variant` adds the
+// two per-body behaviours and the impact pass's mask.
+export function bodyMaterial(U, info, { dither = false, transparent = false } = {}) {
   const defines = {};
   if (info.facade) defines.FACADE = 1;
   if (info.unlit) defines.UNLIT = 1;
+  if (info.vcolor) defines.VCOLOR = 1;
   if (dither) defines.DITHER = 1;
   return new RawShaderMaterial({
     glslVersion: GLSL3,

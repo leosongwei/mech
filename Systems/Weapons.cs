@@ -207,11 +207,13 @@ public static class Weapons
     /// (`defs.rack_tube`): a pod fires out of the cells it still has rounds in.
     ///
     /// Every chassis has a mouth: a mech's arm (`muzzle_point`, with the lateral
-    /// offset and the barrel's reach), a carrier's turret and a man's shoulder
-    /// (both the point `aim_of` puts its eye at, out along the bore).  All three are
-    /// the point the fire control solves from, so the solved shot and the fired shot
-    /// leave from the same place - a round fired from the hull's origin is at ground
-    /// level, and that is a hit on the ground.
+    /// offset and the barrel's reach), a carrier's bore on its turret - the
+    /// trunnion's place in the hull's frame plus the bore along the line it is laid
+    /// on (`Defs.APC_*`, the three numbers the model is drawn from) - and a man's
+    /// shoulder (the point `aim_of` puts its eye at, out along the bore).  All
+    /// three are the point the fire control solves from, so the solved shot and the
+    /// fired shot leave from the same place - a round fired from the hull's origin
+    /// is at ground level, and that is a hit on the ground.
     /// </summary>
     public static Vec3 launch_geometry(World world, int eid, int arm, WeaponDef wd,
                                        float yaw, float pitch,
@@ -225,6 +227,19 @@ public static class Weapons
         up = 0f;
         var origin = e.fv("pos").get3(eid);
         int etype = e.uv("etype")[eid];
+        if (etype == Defs.ETYPE_APC)
+        {
+            // the carrier's bore hangs on its trunnion, not on the crew's eye: the
+            // mouth is the trunnion's place plus the bore along the line it is laid
+            // on, which is where the model draws the end of the barrel.  The crew's
+            // eye and a mech arm's reach are both wrong for this hull.
+            var dir = MathUtil.dir_from(yaw, tube_pitch);
+            var trunnion = new Vec3(
+                origin.x + MathF.Cos(yaw) * Defs.APC_TRUNNION_FWD,
+                origin.y + Defs.APC_TRUNNION_UP,
+                origin.z + MathF.Sin(yaw) * Defs.APC_TRUNNION_FWD);
+            return trunnion + dir * Defs.APC_BORE_LEN;
+        }
         // where the bore ends, in order of who knows best: the weapon itself (the
         // 105 mm's barrel runs 5 m past its receiver), then its rack (a launcher of
         // tubes ends at the mouth of the tubes), then the kind's figure.
@@ -235,14 +250,14 @@ public static class Weapons
         else reach = 1.8f;
         if (etype != Defs.ETYPE_MECH)
         {
-            // a carrier's gun is its turret and a man's is carried at his shoulder:
-            // the mouth is the mount (`aim_of`, which is also where the crew looks
-            // from) plus the bore's own length along the line it is laid on.  The
-            // hull's origin is at ground level, and a round that starts there is a
-            // hit on the ground in the first metre of its leg (`ground_hits_many`).
+            // a man's weapon is carried at his shoulder: the mouth is the mount
+            // (`aim_of`, which is also where the crew looks from) plus the bore's own
+            // length along the line it is laid on.  The hull's origin is at ground
+            // level, and a round that starts there is a hit on the ground in the
+            // first metre of its leg (`ground_hits_many`).
             var (mount, _, _) = aim_of(world, eid);
             var dir = MathUtil.dir_from(yaw, tube_pitch);
-            return mount + dir * (etype == Defs.ETYPE_APC ? reach : FOOT_REACH);
+            return mount + dir * FOOT_REACH;
         }
         if (rack is not null)
         {

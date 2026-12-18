@@ -5,7 +5,7 @@
 > 接起来、场景的局部坐标与放置约定，以及构建、图标、质量档这类"只影响画面"的常驻约定。
 > **代码**：`frontend/src/`（`core/`、`render/`、`app/`、`scene/`）、`frontend/scripts/`、
 > `frontend/webpack.config.js`
-> **核对**：1.53.0 / 2026-12-08
+> **核对**：1.55.4 / 2026-12-18
 
 ## 1. 构建与 `assets/`
 
@@ -31,6 +31,11 @@
   服务端在 `/` 与 `/static/*` 上发同一批文件。
 * 改前端**只需要重新打包**：静态文件按请求读盘，服务器不用重启；只有改后端才要
   `./dev.sh stop && ./dev.sh start`。
+* **模型**：`frontend/models/*.sculta` 是几何的源，`./npm.sh run models` 用 `sculta`
+  （`devDependencies` 里的 `sculta-3d`）把它们求值并导出同名的 `.glb`，`.glb` 与源一起进仓库。
+  webpack 的 `asset/resource` 规则把 `.glb` 原样拷到 `assets/models/`，`scene/models.js` 在
+  启动时 fetch 它（服务端为 `.glb` 单独登记了 `model/gltf-binary`，否则无扩展名的静态表会给 404）。
+  改了 `.sculta` 要跑一次 `npm run models`，只改 JS 不需要。
 * **版本号从 `MechServer.csproj` 读**：`webpack.config.js` 打开那份工程文件，取它自己的
   `<Version>`（读不到就直接抛错，构建失败），作为 `templateParameters.version` 交给
   模板，`src/index.html` 打印成 `<p class="ver">v<%= version %></p>`。所以启动页上那个
@@ -64,9 +69,9 @@
 | `net/` | 二进制与 JSON 的解析、插值后的图 | `client.js`（`send` / `meta` / `entities` / `contacts` / `ack`）、`wire.js`、`rows.js`、`view.js`、`rounds.js`（弹丸的位姿预测） |
 | `map/` | 地图数据与两条碰撞规则 | `field.js`（`MapData` / `heightAt`）、`solid.js`（弹）、`sight.js`（眼）、`predict.js`（客户端弹道预测）、`tiles.js`（地块词汇、树）、`paint.js` |
 | `audio/` | 声音图与声部 | `index.js`（`GameAudio`）、`graph.js`、`field.js`（声音场）、`cues.js`、`alarms.js` |
-| `render/` | 设备、场景图、各层 | `index.js`（`Renderer`、`ORDER`）、`instances.js`、`primitives.js`、`materials.js`、`ground.js`、`roads.js`、`props.js`、`sky.js`、`overlay.js`、`textures.js`、`camera.js`（§5、§7） |
+| `render/` | 设备、场景图、各层 | `index.js`（`Renderer`、`ORDER`）、`instances.js`、`primitives.js`、`materials.js`、`glb.js` + `rig.js`（§6.2）、`ground.js`、`roads.js`、`props.js`、`sky.js`、`overlay.js`、`textures.js`、`camera.js`（§5、§7） |
 | `input/` | 指针、键位、机身系摇杆 | `index.js`、`sight.js`（`moveVector`、`viewYaw`）、`bindings.js`、`pointer.js` |
-| `scene/` | 单位模型，从基本体搭 | `index.js`（`emitUnits` / `emitProjectiles` / `emitSmoke`）、`helpers.js`（§6）、`arms.js`（管阵） |
+| `scene/` | 单位模型：基本体搭的与 GLB 装的 | `index.js`（`emitUnits` / `emitProjectiles` / `emitSmoke`）、`models.js`（GLB 注册表，§6.2）、`units/`、`helpers.js`（§6）、`arms.js`（管阵） |
 | `hud/` | 全部 2D 绘制 | `index.js`（`draw` / `_project`）、`layout.js`、`canvas.js` |
 | `fx/` | 事件流与粒子池 | `dispatch.js`、`particles.js` |
 | `app/` | 帧、系统、面板 | `game.js`（暴露面）、`frame.js`（§4）、`systems/`（`aim` / `lead` / `rwr` / `camera` / `belief` / `feedback` / `settings` / `shop`）、`panels.js`、`hudstate.js` |
@@ -142,11 +147,9 @@ pitch 已经在手上时用 `FORWARD + p`。`b.put(PRIM.BOX, p, yaw, pitch, sx, 
   打哪儿是两根轴（[../product/systems/ai.md](../product/systems/ai.md) §1.4），所以炮口
   朝前时塔可以在前半球扫——这是玩家判断"对面看没看见我"的唯一读法。玩家的机器没有机组，
   服务器在同一格写他自己的视线（`sight_yaw`），于是同一段模型既画自己的眼也画机组的眼。
-* **`postAt(b, mesh, e, hullYaw, faceYaw, ox, oy, oz, fx, …)`**：一根柱子上的另一具头。
-  柱子的位置按 `hullYaw`（车身或炮塔）算，头自己的朝向按 `faceYaw` 算，`fx` 再让它沿**自己
-  的**朝向往前挪一点——观瞄头前面的那块玻璃就在那儿。装甲车的孔径走这条路
-  （`scene/units/vehicle.js`，炮塔顶那一具）：它的炮塔是它自己的头，机组另有一具。步兵不画，
-  因为人体模型上没有可转的部件，而步兵行也不上线这个字段。
+* **`e.gaze` 与后两条路的分工**：观瞄头与它下面的柱子在同一个旋转体上时，用 GLB 的关节
+  （§6.2）而不是手算两条朝向——`headAt` 是机甲的塔用它自己的枢轴，装甲车的孔径是模型里
+  `turret/sight` 那个节点。步兵不画：人体模型上没有可转的部件，而步兵行也不上线这个字段。
 * `SIGHT_Y`（5.05，与 `defs.MECH_EYE` 同一个数）是塔的光轴高度，座舱眼正坐在那里，
   所以自己的观瞄头不进绘制列表（`scene/units/mech.js` 的 `own`），别人的都画。
 
@@ -176,6 +179,40 @@ pitch 已经在手上时用 `FORWARD + p`。`b.put(PRIM.BOX, p, yaw, pitch, sx, 
   字节交给它；`scene/projectile.js` 只读 `x/y/z/yaw/pitch/roll`，不知道它们怎么来的。
   渲染、告警盘、敌弹圈读的是同一批行，所以圈画在弹丸被画的地方。
 * 这条路上没有一字节回给服务器，也不参与火控解算：火控用的是自己的定律（§11）。
+
+### 6.2 模型：Sculta 脚本 → GLB → 骨架
+
+一件 GLB 就是一个节点树：`render/glb.js` 只读三种东西——节点与它的局部变换（平移 / 四元数 /
+缩放）、网格（`POSITION` / `NORMAL` / 索引 / 材质的 `baseColorFactor`）、以及节点指向哪个网格。
+几何带着文件自己的**平直法线**（Sculta 每面一份），落在米与 glTF 的 Y-up 里，而那正是
+`compose` 的局部系（§6），所以一份文件不需要再转一次坐标。材质的 baseColor 是线性光，`glb.js`
+把 sRGB 编回去——模型脚本写的是管线直接吃的数值。
+
+* `render/rig.js` 的 `Rig` 把节点树**按会一起动的组切开**，一组一件几何、一条不透明实例层
+  （`Renderer.addPrimitive` 给它基本体序号，`Bodies.add` 建层）：车身的静态件（炮塔之外的
+  一切，含舱盖与六个轮子）一件、炮塔一件、炮管一件、周视镜头一件，再加上被染色材质的一件
+  （`panel`）——装甲车就是**五条实例、五次 draw call**，与它的 `.sculta` 有多少个零件无关。
+  组内的零件在装载时合并：各自的静态祖先变换折进组的坐标系，材质颜色烘焙成逐顶点色
+  （`aColor`，着色器的 `VCOLOR` 分支让 `vColor = iColor * aColor`），所以一次实例里可以有
+  多种颜色；被染色的组顶点色写白、颜色整个由实例的 `iColor` 给。
+* `pose(bodies, root, joints, colors)` 按组的顺序写世界矩阵（父组 × 本组局部 × 关节转动），
+  一组一条实例：`joints` 是 `[name, axis, angle, …]`，`colors` 是按材质名的染色表。
+  不动的零件从不产生实例，所以车身那一组不需要关节。
+* **关节是一个节点绕它自己的轴转**：`['turret', 'y', a]`。转是右手的；客户端的 yaw 把 +X 转向
+  +Z，所以它是**绕 +Y 的负角**，pitch 把 +X 抬向 +Y，是绕 +Z 的正角。`pose` 把三条关节与根
+  矩阵都写在复用缓冲里（`scene/units/vehicle.js` 的 `POSE` / `JOINTS` / `TINT`），不按实体分配。
+* **关节的原点就是节点原点**：`apc.sculta` 的 `pivot((x,y,z))` 决定它。炮塔的回转轴在
+  `(0, 0, 2.45)`，炮管的耳轴在 `(0.6, 2.45)`（炮塔前板往后三分之一处），车长周视镜的立柱轴在
+  `(0.72, -0.55)`；
+  它们照 `Systems/AI/EngageVehicle.cs` 与 `Systems/AI/Watch.cs` 写的三个角转。
+* `colors` 是**按材质名**的覆盖表：帐篷顶那块面板的材质叫 `panel`，`apc()` 每帧写进阵营色，
+  于是同一件模型两个阵营都穿自己的颜色。其余部件的颜色由文件里的 `mat()` 决定。
+* `scene/models.js` 的 `loadModels(renderer)` 在 `app/boot.js` 里 await——模型在跑第一帧之前
+  就位，所以车不会晚一帧出现。`models.apc === null` 时发射器直接返回：没有模型的车是空场地，
+  不是报错。
+* 装甲车是唯一一件：`apc()` 现在只写一条 `compose` 根矩阵 + 三条关节，不再逐个 `put` 基本体。
+  它的 `wreck`（flags 那一段）仍用基本体。新模型照这个模板：脚本进 `frontend/models/`、导出
+  `.glb`、在 `scene/models.js` 里读、在发射器里给关节。
 
 ## 7. 实例、three、屏幕空间叠层
 
@@ -272,6 +309,7 @@ OpenTTD 那种坡面才读得出来。远程序用 `uNear` 把补丁那块矩形
 
 ## 12. 相关页
 
+* 建模（Sculta 脚本、GLB、关节与坑）：同目录 [modeling.md](modeling.md)
 * 在浏览器里验证、自由相机、截图：同目录 [browser.md](browser.md)
 * `--check` 与基线读数：同目录 [checks.md](checks.md)
 * 一 tick 的服务端顺序、两端同解的分工：同目录 [pipeline.md](pipeline.md)

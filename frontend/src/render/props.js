@@ -14,7 +14,7 @@ import { Sphere, Vector3 } from 'three';
 import {
   treeHash, treeTrunks, TILE_BUILDING, TILE_TREE, TILE_ROCK, TILE_FOREST,
 } from '../map/tiles.js';
-import { PRIM, PRIM_COUNT } from './primitives.js';
+import { PRIM, PRIM_COUNT, PRIMS } from './primitives.js';
 import { StaticLayer } from './instances.js';
 
 const CHUNK_TILES = 40;              // 640 m prop chunks
@@ -169,7 +169,8 @@ export class Props {
         const made = [];
         for (let prim = 0; prim < PRIM_COUNT; prim++) {
           if (!tally[prim]) continue;
-          const layer = new StaticLayer(prim, tally[prim], this.materialFor(prim), this.order);
+          const layer = new StaticLayer(prim, PRIMS[prim].geometry, tally[prim],
+            this.materialFor(prim), this.order);
           // the chunk's own bounds, in world metres: the mesh sits at the
           // origin and its instances are already placed, so the sphere is the
           // geometry's bound and three's frustum test is exact

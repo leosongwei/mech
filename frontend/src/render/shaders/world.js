@@ -6,6 +6,8 @@
 //
 //   FACADE   the box paints window rows, storeys and a plinth on its walls
 //   UNLIT    the tracer keeps its colour and takes no light
+//   VCOLOR   the geometry carries a per-vertex colour, which the instance's
+//            colour multiplies: one draw call of a model is many materials
 //   DITHER   the fragment is kept or thrown away against per-pixel noise, which
 //            is how the impact pass draws transparency without blending
 //
@@ -17,6 +19,9 @@ import { HEAD, SUN_DIFFUSE, fogAt, logDepth, IGN } from './chunks.js';
 export const WORLD_VS = `${HEAD}
 in vec3 position;
 in vec3 normal;
+#ifdef VCOLOR
+in vec3 aColor;
+#endif
 in mat4 iMatrix;
 in vec4 iColor;
 uniform mat4 uViewProj;
@@ -34,7 +39,11 @@ void main(){
   mat3 nm = mat3(normalize(iMatrix[0].xyz), normalize(iMatrix[1].xyz),
                  normalize(iMatrix[2].xyz));
   vNormal = normalize(nm * normal);
+#ifdef VCOLOR
+  vColor = iColor * vec4(aColor, 1.0);
+#else
   vColor = iColor;
+#endif
   vWorld = wp.xyz;
   vLocal = position;
   vLocalN = normal;

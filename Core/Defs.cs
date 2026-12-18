@@ -1575,6 +1575,15 @@ public static partial class Defs
         ["saclos"] = 1.95f,     // guided box: the launch tube
         ["none"] = 1.80f,
     };
+    // The carrier's gun, in the hull's own frame: the trunnion stands a third of
+    // the way back from the turret's front plate, 0.6 m ahead of the traverse axis
+    // and 2.45 m above the ground, and the bore runs 1.6 m from there to its
+    // mouth.  `frontend/models/apc.sculta` draws the same three numbers, and every
+    // round a carrier fires leaves from that mouth (`Systems/Weapons.cs`
+    // `launch_geometry`).
+    public const float APC_TRUNNION_FWD = 0.6f;
+    public const float APC_TRUNNION_UP = 2.45f;
+    public const float APC_BORE_LEN = 1.6f;
 
     // ------------------------------------------------------------------ smoke
     // hot smoke countermeasure: a short fan of canisters thrown out of the hull, each

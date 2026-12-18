@@ -97,12 +97,12 @@ export class Renderer {
     // the same instances opaque against the per-pixel noise mask, so a body's
     // transparency becomes the density of a speckle and no fragment blends.
     this._blended = {
-      quality: PRIMS.map((_, prim) => bodyMaterial(this.U, prim, { transparent: true })),
-      performance: PRIMS.map((_, prim) => bodyMaterial(this.U, prim, { dither: true })),
+      quality: PRIMS.map((p) => bodyMaterial(this.U, p, { transparent: true })),
+      performance: PRIMS.map((p) => bodyMaterial(this.U, p, { dither: true })),
     };
     this._quality = 'quality';
     this.bodies = new Bodies(
-      (prim) => bodyMaterial(this.U, prim),
+      (info) => bodyMaterial(this.U, info),
       (prim) => this._blended.quality[prim],
       ORDER.bodies,
       ORDER.particles,
@@ -117,6 +117,9 @@ export class Renderer {
     this.roads = null;
     this.props = null;
 
+    // a model's parts are plain lit bodies: one program for every mesh of every
+    // model that lands (`addPrimitive`)
+    this._model = null;
     this._skipEmit = false;
     this._size = { w: 0, h: 0, dpr: 0 };
     this.stats = { draws: 0, instances: 0 };
@@ -141,6 +144,17 @@ export class Renderer {
 
   get roadCount() {
     return this.roads ? this.roads.count : 0;
+  }
+
+  // A mesh that arrives with a model (a GLB read at boot, `scene/models.js`)
+  // joins the body set: a primitive index and a layer of its own, drawn with
+  // the plain lit program plus the per-vertex colour a merged group carries.
+  // Returns that index.
+  addPrimitive(geometry, cap) {
+    if (!this._model) this._model = bodyMaterial(this.U, { facade: false, unlit: false, vcolor: true });
+    const prim = this.bodies.add(geometry, cap, this._model);
+    this.groups.bodies.add(this.bodies.opaque[prim].mesh);
+    return prim;
   }
 
   // ------------------------------------------------------------------ map
@@ -279,7 +293,10 @@ export class Renderer {
   // `emit` asks whether this frame draws the world's bodies.
   _takeEmit() {
     if (this._skipEmit) {
-      this._skipEmit = false;
+      // a model's parts are plain lit bodies: one program for every mesh of every
+    // model that lands (`addPrimitive`)
+    this._model = null;
+    this._skipEmit = false;
       return false;
     }
     return true;

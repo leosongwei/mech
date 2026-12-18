@@ -55,6 +55,7 @@ C#（.NET 10）原型（archetype）ECS 服务器、WebGL2 客户端、16 km 见
 ```bash
 ./npm.sh install                 # 依赖 -> frontend/node_modules
 ./npm.sh run build               # -> assets/（依赖检查 + 语法检查 + webpack）
+./npm.sh run models              # models/*.sculta -> *.glb（只在改了模型脚本后）
 ./dotnet.sh build                # 服务器；必须干净构建，零警告
 ./dev.sh build                   # 上面两条 npm 命令的快捷方式
 ```
@@ -184,7 +185,8 @@ Harness/    Check BeamCheck AirframeCheck AeroCheck InterceptCheck FcsCheck NetC
             WireCheck
 tests/      cases/*.json  frontend/（node:test）  backend/（控制台运行器）  compare.mjs
 frontend/   src/{core,net,map,audio,render,scene,hud,fx,input,app}（四层，单向依赖）
-assets/     编译后的客户端（已 gitignore）
+            models/  *.sculta 模型源与导出的 *.glb（sculta-3d 是开发依赖）
+assets/     编译后的客户端（已 gitignore；含 webpack 拷出的 models/*.glb）
 tools/      gun_report.py  saclos_motor.py  smoke_lock_test.js
 ```
 
@@ -302,5 +304,6 @@ tick 末尾落地，所以行集在一个 tick 内只长不缩。
 | 存储、三个入口、不变量 | `docs/dev/ecs.md` |
 | 何时运行什么，为何在该处 | `docs/dev/pipeline.md` |
 | 渲染 pass、局部坐标系、图标、画质 | `docs/dev/client.md` |
+| 模型：Sculta 脚本、GLB、关节、坑 | `docs/dev/modeling.md` |
 | 如何构建、运行与度量 | `docs/dev/checks.md` |
 | 从浏览器驱动游戏 | `docs/dev/browser.md` |

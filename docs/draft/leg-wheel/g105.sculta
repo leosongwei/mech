@@ -1,0 +1,49 @@
+# 105 mm self-contained gun house: a packing study, not a game asset.
+# Frame: X along the bore (breech face at x = 0), Y across, Z up, bore axis at
+# z = 0.  The translucent shell is the tightest box that holds the whole set;
+# the second shell is the box the game draws today (2.40 x 0.80 x 1.40).
+units("m")
+
+STEEL = (0.52, 0.55, 0.58)
+DARK  = (0.26, 0.28, 0.31)
+BRASS = (0.72, 0.60, 0.30)
+AMMO  = (0.42, 0.46, 0.30)
+
+def st(m) = m | mat("steel", color=STEEL, metallic=0.7, roughness=0.35)
+def dk(m) = m | mat("dark", color=DARK, metallic=0.4, roughness=0.5)
+def br(m) = m | mat("brass", color=BRASS, metallic=0.8, roughness=0.3)
+def am(m) = m | mat("ammo", color=AMMO, metallic=0.3, roughness=0.6)
+
+# ---- recoiling gun ----------------------------------------------------------
+# Breech ring 0.42 m cube, cradle and two recoil cylinders forward of it, the
+# chamber end of the 5 m barrel inside the ring.
+breech = st(box(0.42, 0.42, 0.42) | move(0.21, 0, 0))
+tube   = st(cyl(0.12, 0.50, segs=12, axis=x) | move(0.25, 0, 0))
+cradle = dk(box(0.55, 0.34, 0.28) | move(0.70, 0, -0.14))
+ram1   = st(cyl(0.05, 0.55, segs=12, axis=x) | move(0.70, 0.15, 0.19))
+ram2   = st(cyl(0.05, 0.55, segs=12, axis=x) | move(0.70, -0.15, 0.19))
+trunn  = dk(cyl(0.09, 0.40, segs=12, axis=y) | move(0.62, 0, 0))
+
+# ---- feed: tray, ram rail, twelve rounds ------------------------------------
+# The round waits 0.28 m behind the breech face - the recoil stroke - and is
+# pushed 1.00 m forward into the chamber.
+tray = dk(box(1.06, 0.24, 0.03) | move(-0.81, 0, -0.075))
+rail = dk(box(1.20, 0.10, 0.10) | move(-0.85, 0.20, 0.06))
+ram  = st(box(0.14, 0.16, 0.16) | move(-1.38, 0, 0))
+_rd  = br(cyl(0.0625, 1.00, segs=12, axis=x))
+inst(_rd, at=[(-0.78, (i % 4 - 1.5) * 0.155, -0.2425 - (i // 4) * 0.155)
+              for i in range(12)], name="round", group="gun")
+# the one on the tray, ready to ram
+ready = br(cyl(0.0625, 1.00, segs=12, axis=x) | move(-0.78, 0, 0))
+
+lift = dk(box(0.90, 0.30, 0.09) | move(-0.80, 0, -0.135))
+
+# ---- the two shells ---------------------------------------------------------
+tight = box(2.42, 0.72, 0.89) | move(-0.24, 0, -0.205)
+  | mat("shell_tight", color=(0.35, 0.85, 1.0), alpha=0.14)
+today = box(2.40, 0.80, 1.40) | move(-0.23, 0, 0)
+  | mat("shell_today", color=(1.0, 0.35, 0.25), alpha=0.10)
+
+group("gun", ["breech", "tube", "cradle", "ram1", "ram2", "trunn", "tray",
+              "rail", "ram", "ready", "lift"])
+group("shells", ["tight", "today"])

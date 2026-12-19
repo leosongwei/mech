@@ -37,8 +37,8 @@ export const SPIN = new Map();  // "eid:arm" -> { a, t, fire }: the draw is stat
 
 // The 105 mm smoothbore (`defs.WEAPONS[...]["heavy"]`) is literally the 30 mm's
 // arm - the same box in the same place, the same tube out of its front - with
-// the box doubled in every direction: 2.40 m long along the barrel, 1.40 m
-// high and 0.80 m wide where the 30 mm's is 1.65 x 0.70 x 0.62.  That box is
+// the box sized to the round it carries: 2.40 m long along the barrel, 0.95 m
+// high and 0.75 m wide where the 30 mm's is 1.65 x 0.70 x 0.62.  That box is
 // the magazine, autoloader and breech in one, and it is big enough to be the
 // whole arm, so the shoulder ball is left out there.  Note the primitive's
 // scale order: X is forward, so the box is (length, height, width).  The bore
@@ -47,8 +47,13 @@ export const SPIN = new Map();  // "eid:arm" -> { a, t, fire }: the draw is stat
 // its `reach`, so a round leaves the mouth of the barrel it was drawn on.
 const GUN105_BOX = 0.25;        // m, centre of the box along the arm (as the 30 mm)
 const GUN105_L = 2.40;          // m long, along the barrel
-const GUN105_H = 1.40;          // m tall
-const GUN105_W = 0.80;          // m across
+const GUN105_H = 0.95;          // m tall
+const GUN105_W = 0.75;          // m across
+// The box is not symmetric about the bore: the twelve-round magazine and the
+// hoist hang under the breech, the recoil clearance above it.  The bore sits
+// 0.68 m above the box's floor and 0.27 m below its ceiling, so the centre line
+// is 0.205 m below the trunnion the barrel is drawn on.
+const GUN105_DROP = -0.205;     // m the box centre sits below the bore line
 const GUN105_FACE = GUN105_BOX + GUN105_L * 0.5;   // 1.45 m: the box's front face
 const GUN105_BORE = 0.26;       // m of drawn barrel radius (a 105 mm bore)
 const GUN105_LEN = 5.0;         // m of barrel exposed past the box
@@ -161,7 +166,8 @@ export function armModel(b, e, arm, wdefs, flashes, now, shoulderY, lateral, lai
     // enough to fill the arm on its own, so the shoulder ball is left out
     // there (a 0.66 m ball out of a 0.40 m box would be a ball, not a breech)
     put(PRIM.BOX, p, heavy ? GUN105_BOX : 0.25,
-      heavy ? GUN105_L : 1.65, heavy ? GUN105_H : 0.70, heavy ? GUN105_W : 0.62, col);
+      heavy ? GUN105_L : 1.65, heavy ? GUN105_H : 0.70, heavy ? GUN105_W : 0.62, col,
+      0, heavy ? GUN105_DROP : 0);
   }
   if (!heavy && !racked) put(PRIM.SPHERE, 0, 0, 0.66, 0.66, 0.66, alive ? METAL_L : DEAD);
   if (kind === 'bullet' && wd.gatling) {

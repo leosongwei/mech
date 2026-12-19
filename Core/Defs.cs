@@ -141,7 +141,7 @@ public static partial class Defs
     /// <para>length       tube length, m</para>
     /// <para>wall         gap between two tube walls, m  ->  pitch = bore + wall</para>
     /// <para>pitch        centre spacing, when the tubes are drawn overlapping (the
-    /// rocket nest packs its cells 0.155 m apart on a 0.135 m bore)</para>
+    /// rocket nest packs its cells 0.106 m apart on a 0.092 m bore)</para>
     /// <para>centre       how far the launcher sits along the bore, m</para>
     /// <para>end          how far the tubes poke out of each end face, m</para>
     /// <para>frame        how much wider the body is than the lattice, per side, m</para>
@@ -205,42 +205,34 @@ public static partial class Defs
                 (row - (spec.rows - 1) / 2.0f) * pitch);
     }
 
-    // The rocket nest: forty rounds, forty cells, five across and eight high.  The
-    // cells are 0.135 m hexagons packed 0.155 m apart (a little air between them) in
-    // a 0.82 m body, which is what makes the face read as a roll of tubes rather
-    // than as a slab with dots on it.
-    public static readonly RackSpec RACK_ROCKET = rack(5, 8, 40, bore: 0.135f, pitch: 0.155f,
-                                                       length: 2.15f, centre: 0.60f,
-                                                       box: new[] { 1.90f, 0.82f, 1.26f });
-    // The top-attack rack: four tubes as big as the round in them - 0.20 m across
-    // and 1.40 m long - a hand's width between centres, and a body a wall thick
-    // round the whole lattice (2 x 2 at 0.20 m needs 0.50 m, so 0.74 m is frame and
-    // armour).  The body is centred on the arm's own axis (`centre` 0: the shoulder
-    // is its middle, not its rear end), and the tubes are a fifth longer than the
-    // body, hanging out of *both* end faces - so the mouths read from in front and
-    // from behind, and a launcher on an arm you can walk round is a row of tubes,
-    // not a solid block.  The launcher is bolted at its own quadrant (`elev`,
-    // 42 deg): the tubes do not follow the arm, which is why the missile always
-    // leaves at that angle whatever the pilot's cross is doing - and why the drawn
-    // tubes have to stand at the same angle.
+    // The rocket nest: forty rounds, forty cells, five across and eight high.  A
+    // tube is 1.15 round widths across - 0.092 m for the 0.08 m rocket - and a
+    // tube 0.05 m longer than the round, so 1.85 m.  The cells are packed 1.15
+    // tube widths apart (0.106 m), which is what makes the face read as a roll of
+    // tubes rather than as a slab with dots on it.  The body is the lattice plus a
+    // 0.03 m edge, its ends 0.125 m behind the mouths (1.60 x 0.58 x 0.89 m).
+    public static readonly RackSpec RACK_ROCKET = rack(5, 8, 40, bore: 0.092f, pitch: 0.106f,
+                                                       length: 1.85f, centre: 0.60f,
+                                                       end: 0.125f, frame: 0.03f);
+    // The top-attack rack: eight tubes for a 0.18 m, 1.50 m round - 0.207 m of tube
+    // and 1.55 m long, the same 1.15 rule the rocket nest packs its forty by.  The
+    // body is centred on the arm's own axis (`centre` 0: the shoulder is its
+    // middle, not its rear end), and the tubes are a fifth longer than the body,
+    // hanging out of *both* end faces - so the mouths read from in front and from
+    // behind, and a launcher on an arm you can walk round is a row of tubes, not a
+    // solid block.  The launcher is bolted at its own quadrant (`elev`, 42 deg):
+    // the tubes do not follow the arm, which is why the missile always leaves at
+    // that angle whatever the pilot's cross is doing - and why the drawn tubes
+    // have to stand at the same angle.
     //
-    // WORKAROUND (2026-10-30): the machine's own model was never dimensioned
-    // against the weapons hung on it, so a launcher drawn at its real 0.20 x 1.40 m
-    // reads as a toy next to a 3.6 m hull, and at twice that it swamps it.  The
-    // tubes sit at 1.2x real - 0.24 m across and 1.70 m long - in a lattice of 2 x 4
-    // = eight rounds.  Nothing else about the machine is re-dimensioned; when the
-    // hull is, these numbers come down to a real ATGM launcher (0.20 x 1.40).
-    //
-    // The cells are packed the way the rocket nest packs its forty - its 0.155 m
-    // pitch on a 0.135 m bore is 1.15 tube widths, and that is what makes a face
-    // read as a bundle of tubes instead of a grid of dots.  Same ratio here: eight
-    // 0.24 m tubes on a 0.28 m pitch, two across and four high, in a body that is
-    // nothing but a 0.025 m sheet-metal edge round them (0.53 x 1.09 x 1.20 m).
-    // Not a wall-spaced lattice (a 0.60 pitch and a 0.24 frame on the doubled bore):
-    // that came out 1.48 m wide and sat 0.17 m *inside* the hull, and it read as
-    // eight dots in a big empty box.
-    public static readonly RackSpec RACK_TOP = rack(2, 4, 8, bore: 0.24f, pitch: 0.28f,
-                                                    length: 1.70f, centre: 0.0f, end: 0.25f,
+    // The hole of a cell is the round's own body: the tube is a wall thick round
+    // it, so eight 0.207 m tubes on a 0.238 m pitch, two across and four high, in
+    // a body that is nothing but a 0.025 m sheet-metal edge round them
+    // (1.05 x 0.50 x 0.97 m).  Not a wall-spaced lattice (a 0.60 pitch and a 0.24
+    // frame on the doubled bore): that came out 1.48 m wide and read as eight dots
+    // in a big empty box.
+    public static readonly RackSpec RACK_TOP = rack(2, 4, 8, bore: 0.207f, pitch: 0.238f,
+                                                    length: 1.55f, centre: 0.0f, end: 0.25f,
                                                     frame: 0.025f, elev: 0.73299f, bolted: true);
     // The SACLOS rack: the same tubes and the same packing, four across and four
     // high - sixteen rounds in one flat pack.  It is not bolted: a beam rider has
@@ -248,8 +240,8 @@ public static partial class Defs
     // above whatever the arm is aimed at - and the arm still depresses, the tube a
     // tenth of the way down with it.  The round leaves along the tube, so the same
     // bias applies to both, and the guidance absorbs it the moment it is out.
-    public static readonly RackSpec RACK_SACLOS = rack(4, 4, 16, bore: 0.24f, pitch: 0.28f,
-                                                      length: 1.70f, centre: 0.0f,
+    public static readonly RackSpec RACK_SACLOS = rack(4, 4, 16, bore: 0.207f, pitch: 0.238f,
+                                                      length: 1.55f, centre: 0.0f,
                                                       end: 0.25f, frame: 0.025f, elev: 0.18f);
     // The loitering munition's rack: sixteen cells, four across and four high, at the
     // top attack's cell size.  A cell is a cell - what leaves it is the round's own
@@ -260,8 +252,8 @@ public static partial class Defs
     // on its way to close ground sooner.  Its cells are square: the munition is a boxed
     // airframe, so the launcher it comes out of is a grid of square mouths rather than
     // the rocket nest's hexagons.
-    public static readonly RackSpec RACK_LOITER = rack(4, 4, 16, bore: 0.24f, pitch: 0.28f,
-                                                      length: 1.70f, centre: 0.0f,
+    public static readonly RackSpec RACK_LOITER = rack(4, 4, 16, bore: 0.207f, pitch: 0.238f,
+                                                      length: 1.55f, centre: 0.0f,
                                                       end: 0.25f, frame: 0.025f, elev: 0.5235988f,
                                                       bolted: true, tube: "square");
 }

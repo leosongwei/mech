@@ -177,8 +177,8 @@ body                      hull, bow, ring；slab_* / stripe_* / vent_* / shoulde
    驾驶层要有"外腿伸 / 内腿缩"的姿态指令，`Movement/Mech/*` 目前是气垫模型，整层要重写。
 6. **轮毂电机的形状是示意**：转子鼓 + 定子盖 + 通轴，没有画磁钢/减速比；
    若以后要显示功率/过热，罩子是最自然的挂点。
-7. **`variant` 里的管阵是 1.15× 规则版**（§4）。在 `Defs.cs` 改数据之前，
-   模型的管阵比游戏里画的小，两者不同步；改完数据即一致。
+7. **`variant` 里的管阵是 1.15× 规则版**（§4）。`Defs.cs` 的数据已按同一条规则改过
+   （1.55.5），模型的管阵与游戏里画的一致。
 8. 观瞄塔用现役机甲那一套尺寸，总高因此从 3.90 抬到 4.90；
    若嫌高，可把立柱 0.56 缩短（塔头尺寸不要动，那是 `mech.js` 的 eye 位置定的）。
 
@@ -202,3 +202,15 @@ frontend/node_modules/.bin/sculta eval --strict --scene \
 `img/loadouts.png` 是 `make_variants.py` 落下的五张 iso 拼成的一张；
 `img/wheel.png` 是 iso 图左下角的裁切；`img/g105_*.png` 来自 `g105.sculta`。
 所有 `eval` 都是 `--strict --scene`，`WT=ok NM=0`，无警告。
+
+## 8. 落地状态
+
+§4 的发射架缩小与 §5 的 105 mm 炮箱缩小**已经实现**（1.55.5）：
+
+- 四种管阵在 `Core/Defs.cs` 里改成 1.15 规则：`RACK_ROCKET` 管径 0.092、间距 0.106、
+  管长 1.85（体 1.60×0.58×0.89，管口 1.525）；`RACK_TOP` / `RACK_SACLOS` / `RACK_LOITER`
+  管径 0.207、间距 0.238、管长 1.55（体 1.05×0.50×0.97 与 1.05×0.97×0.97，管口 0.775）。
+  `docs/product/rules/weapons.md` §2.3 的表格与这条规则已同步。
+- 105 mm 炮箱在 `frontend/src/scene/arms.js` 改成 2.40 × 0.75 × 0.95，盒体中心挂在炮线
+  下方 0.205 m；`GUN105_MUZZLE` 6.45 与 `reach` 未动。
+- 轮腿整车模型（`mech.sculta`、`variants/`）尚未接进游戏，§6 的待定项照旧。
